@@ -8,8 +8,17 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#F2F4F7" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
+    <style>
+      html, body {
+        margin: 0;
+        background-color: #f2f4f7;
+      }
+    </style>
     <script>
       try {
+        if (window.__HARBOR_DESKTOP_SHELL__) {
+          document.documentElement.dataset.desktopShell = 'frameless'
+        }
         var m = localStorage.getItem('harbor-motion')
         if (m === 'off' || m === 'reduced' || m === 'full') {
           document.documentElement.dataset.motionProfile = m

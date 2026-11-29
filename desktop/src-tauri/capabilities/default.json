@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Main window is driven from Rust; the panel does not use Tauri IPC",
+  "description": "Static baseline has no permissions; minimal window-chrome permissions are added dynamically at runtime for the exact loopback panel URL",
   "windows": ["main"],
   "permissions": []
 }

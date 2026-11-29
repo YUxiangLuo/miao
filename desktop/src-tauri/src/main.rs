@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use harbor_core::{
     acquire_single_instance, autostart_is_enabled, autostart_repair_if_stale,
@@ -9,43 +10,71 @@ use harbor_core::{
     is_elevated, peek_single_instance, require_privileges, show_user_error, spawn_server,
     InstanceAcquire, InstancePeek, RuntimeOptions, ServerHandle, MINIMIZED_ARG, WINDOW_TITLE,
 };
+use tauri::ipc::CapabilityBuilder;
 use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::window::Color;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-const DEFAULT_WINDOW_WIDTH: f64 = 1280.0;
-const DEFAULT_WINDOW_HEIGHT: f64 = 840.0;
+const DEFAULT_WINDOW_WIDTH: f64 = 1240.0;
+const DEFAULT_WINDOW_HEIGHT: f64 = 800.0;
 const MIN_WINDOW_WIDTH: f64 = 960.0;
 const MIN_WINDOW_HEIGHT: f64 = 640.0;
+/// Matches `--color-canvas` (#F2F4F7) so WebView2 never flashes pure white before first paint.
+const CANVAS_BACKGROUND: Color = Color(0xF2, 0xF4, 0xF7, 0xFF);
+/// Safety fallback if WebView2 page-load finish takes unexpectedly long on first launch.
+const INITIAL_REVEAL_FALLBACK_MS: u64 = 800;
+
+const DESKTOP_SHELL_INIT_SCRIPT: &str = "window.__HARBOR_DESKTOP_SHELL__ = true;";
+
+const WINDOW_CHROME_PERMISSIONS: &[&str] = &[
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
+];
 
 struct Panel(Mutex<Option<ServerHandle>>);
 
-/// `--minimized` 启动时窗口必须以非最大化状态隐藏创建，避免 tao/Win32 在隐藏窗口上
-/// 直接写入 `WS_MAXIMIZE` 污染 `ptMaxPosition`；等首次显式唤出可见后再执行一次最大化。
-struct WindowLaunchState {
-    pending_initial_maximize: AtomicBool,
+/// Coordinates one-shot reveal of the main window after WebView2 finishes loading
+/// so launch skips blank frames and window-resize jumps.
+#[derive(Clone)]
+struct InitialRevealGate {
+    pending: Arc<AtomicBool>,
 }
 
-impl WindowLaunchState {
+impl InitialRevealGate {
     fn new(start_minimized: bool) -> Self {
         Self {
-            pending_initial_maximize: AtomicBool::new(start_minimized),
+            pending: Arc::new(AtomicBool::new(!start_minimized)),
         }
     }
 
-    fn take_pending_initial_maximize(&self) -> bool {
-        self.pending_initial_maximize.swap(false, Ordering::AcqRel)
+    fn take(&self) -> bool {
+        self.pending.swap(false, Ordering::AcqRel)
+    }
+
+    fn cancel(&self) {
+        self.pending.store(false, Ordering::Release);
     }
 }
 
-fn initial_window_maximized(start_minimized: bool) -> bool {
-    !start_minimized
+fn desktop_capability_url_pattern(panel_url: &str) -> String {
+    format!("{}/*", panel_url.trim_end_matches('/'))
 }
 
-fn consume_pending_initial_maximize(app: &AppHandle) -> bool {
-    app.try_state::<WindowLaunchState>()
-        .is_some_and(|state| state.take_pending_initial_maximize())
+fn build_window_chrome_capability(panel_url: &str) -> CapabilityBuilder {
+    let mut builder = CapabilityBuilder::new("harbor-window-chrome")
+        .local(false)
+        .remote(desktop_capability_url_pattern(panel_url))
+        .window("main");
+    for permission in WINDOW_CHROME_PERMISSIONS {
+        builder = builder.permission(*permission);
+    }
+    builder
 }
 
 /// 后到实例聚焦先到者的窗口。先到者的窗口在提权后的 setup 阶段才创建，
@@ -56,7 +85,7 @@ fn focus_existing_window_or_error() {
         if focus_existing_window() {
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(500));
     }
     show_user_error("Harbor", "Harbor 已在运行");
 }
@@ -132,7 +161,6 @@ fn run_app(config_path: Option<std::path::PathBuf>) -> Result<(), Box<dyn std::e
             }))?;
 
             let url = handle.url().to_string();
-            app.manage(WindowLaunchState::new(start_minimized));
             if let Err(err) = finish_desktop_shell(app, &url, start_minimized) {
                 tauri::async_runtime::block_on(handle.shutdown());
                 return Err(err);
@@ -143,19 +171,17 @@ fn run_app(config_path: Option<std::path::PathBuf>) -> Result<(), Box<dyn std::e
         })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
+                if let Some(gate) = window.app_handle().try_state::<InitialRevealGate>() {
+                    gate.cancel();
+                }
                 let _ = window.hide();
                 api.prevent_close();
             }
             // 后到实例通过 Win32 ShowWindow 唤出托盘隐藏窗口时，tao 内部缓存的
             // WindowFlags::VISIBLE 仍可能停留在 false；同步调用 show() 在已可见时
-            // 是纯空操作，同时可为 `--minimized` 首次唤出补做可见态最大化。
+            // 是纯空操作，并确保 tao 内部可见态同步。
             WindowEvent::Focused(true) if window.is_visible().unwrap_or(false) => {
                 let _ = window.show();
-                if consume_pending_initial_maximize(window.app_handle())
-                    && !window.is_maximized().unwrap_or(false)
-                {
-                    let _ = window.maximize();
-                }
             }
             _ => {}
         })
@@ -226,19 +252,32 @@ fn finish_desktop_shell(
     url: &str,
     start_minimized: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // 必须保留可缩放边框（WS_SIZEBOX）且禁止在隐藏状态同时设置 maximized(true)：
-    // tao 在窗口隐藏时调用 set_maximized(true) 会跳过 ShowWindow(SW_MAXIMIZE)，
-    // 直接 SetWindowLongW 写入 WS_MAXIMIZE，把 Win32 内部 ptMaxPosition 污染为
-    // 窗口初始坐标；缺少 WS_SIZEBOX 时 Windows 永远不会重置该锚点，导致后续每次
-    // 最大化都从非 (0, 0) 开始并超出屏幕/压过任务栏。
+    // Scope the minimal window-chrome permissions strictly to this instance's
+    // loopback panel URL so the frameless top drag region and window buttons
+    // work without exposing custom Tauri commands or broad remote IPC.
+    app.add_capability(build_window_chrome_capability(url))?;
+
+    let reveal_gate = InitialRevealGate::new(start_minimized);
+    app.manage(reveal_gate.clone());
+
+    let reveal_on_load = reveal_gate.clone();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
         .title(WINDOW_TITLE)
         .inner_size(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
         .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
         .center()
         .resizable(true)
-        .maximized(initial_window_maximized(start_minimized))
-        .visible(!start_minimized)
+        .decorations(false)
+        .shadow(true)
+        .background_color(CANVAS_BACKGROUND)
+        .visible(false)
+        .initialization_script(DESKTOP_SHELL_INIT_SCRIPT)
+        .on_page_load(move |window, payload| {
+            if payload.event() == PageLoadEvent::Finished && reveal_on_load.take() {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        })
         .on_new_window(|target, _features| {
             if is_allowed_external_release_url(&target) {
                 open_external_url(target.as_str());
@@ -246,7 +285,19 @@ fn finish_desktop_shell(
             NewWindowResponse::Deny
         })
         .build()?;
+
     install_tray(app.handle())?;
+
+    if !start_minimized {
+        let app_handle = app.handle().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(INITIAL_REVEAL_FALLBACK_MS));
+            if reveal_gate.take() {
+                show_main_window(&app_handle);
+            }
+        });
+    }
+
     Ok(())
 }
 
@@ -276,14 +327,13 @@ fn toggle_autostart(item: &CheckMenuItem<tauri::Wry>) {
 }
 
 fn show_main_window(app: &AppHandle) {
+    if let Some(gate) = app.try_state::<InitialRevealGate>() {
+        gate.cancel();
+    }
     if let Some(window) = app.get_webview_window("main") {
-        // 先确保窗口可见、按需取消最小化，再执行首次最大化，绝不在隐藏态调用 maximize()。
         let _ = window.show();
         if window.is_minimized().unwrap_or(false) {
             let _ = window.unminimize();
-        }
-        if consume_pending_initial_maximize(app) && !window.is_maximized().unwrap_or(false) {
-            let _ = window.maximize();
         }
         let _ = window.set_focus();
     }
@@ -328,10 +378,12 @@ fn shutdown_panel(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        explorer_select_arg, initial_window_maximized, is_allowed_external_release_url,
-        should_show_window_on_tray_event, WindowLaunchState,
+        build_window_chrome_capability, desktop_capability_url_pattern, explorer_select_arg,
+        is_allowed_external_release_url, should_show_window_on_tray_event, InitialRevealGate,
+        WINDOW_CHROME_PERMISSIONS,
     };
     use std::path::Path;
+    use tauri::ipc::RuntimeCapability;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent, TrayIconId};
     use tauri::{PhysicalPosition, PhysicalSize, Rect};
 
@@ -394,16 +446,53 @@ mod tests {
     }
 
     #[test]
-    fn initial_maximize_is_deferred_when_starting_minimized() {
-        assert!(initial_window_maximized(false));
-        assert!(!initial_window_maximized(true));
+    fn initial_reveal_gate_fires_once_for_normal_launch_and_never_when_minimized() {
+        let normal = InitialRevealGate::new(false);
+        assert!(normal.take());
+        assert!(!normal.take());
 
-        let normal = WindowLaunchState::new(false);
-        assert!(!normal.take_pending_initial_maximize());
+        let canceled = InitialRevealGate::new(false);
+        canceled.cancel();
+        assert!(!canceled.take());
 
-        let minimized = WindowLaunchState::new(true);
-        assert!(minimized.take_pending_initial_maximize());
-        assert!(!minimized.take_pending_initial_maximize());
+        let minimized = InitialRevealGate::new(true);
+        assert!(!minimized.take());
+    }
+
+    #[test]
+    fn window_chrome_capability_scopes_strictly_to_loopback_origin_and_window_primitives() {
+        assert_eq!(
+            desktop_capability_url_pattern("http://127.0.0.1:6161"),
+            "http://127.0.0.1:6161/*"
+        );
+        assert_eq!(
+            desktop_capability_url_pattern("http://127.0.0.1:54321/"),
+            "http://127.0.0.1:54321/*"
+        );
+
+        let built = build_window_chrome_capability("http://127.0.0.1:6161").build();
+        let tauri::utils::acl::capability::CapabilityFile::Capability(cap) = built else {
+            panic!("expected single Capability");
+        };
+        assert_eq!(cap.identifier, "harbor-window-chrome");
+        assert!(!cap.local);
+        assert_eq!(cap.windows, vec!["main"]);
+        assert_eq!(
+            cap.remote.as_ref().map(|r| r.urls.clone()),
+            Some(vec!["http://127.0.0.1:6161/*".to_string()])
+        );
+        let granted: Vec<String> = cap
+            .permissions
+            .iter()
+            .map(|entry| entry.identifier().get().to_string())
+            .collect();
+        for permission in WINDOW_CHROME_PERMISSIONS {
+            assert!(
+                granted.iter().any(|item| item == permission),
+                "missing permission {permission}"
+            );
+        }
+        assert_eq!(granted.len(), WINDOW_CHROME_PERMISSIONS.len());
     }
 
     #[test]

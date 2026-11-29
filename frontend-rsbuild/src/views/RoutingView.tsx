@@ -552,7 +552,7 @@ export function RoutingView(props: { app: AppController }): JSX.Element {
 
   return (
     <>
-      <header class="page-header">
+      <header class="page-header" data-tauri-drag-region="true">
         <div>
           <h1 class="page-title">分流隔离</h1>
           <p class="page-subtitle">按局域网设备、本地独立端口或匹配规则绑定专属流量出口</p>

@@ -36,7 +36,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
 
   return (
     <>
-      <header class="page-header">
+      <header class="page-header" data-tauri-drag-region="true">
         <div>
           <h1 class="page-title">系统设置</h1>
           <p class="page-subtitle">自动化刷新策略、AI 接入协议（MCP）、界面动效与版本更新</p>

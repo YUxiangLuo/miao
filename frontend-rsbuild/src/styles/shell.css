@@ -1,5 +1,107 @@
 /* Harbor Industrial Console Shell — Pure White Sidebar on Cool Slate Canvas */
 
+/* Frameless Desktop Window Chrome (Windows Tauri shell only; hidden in web browsers) */
+.desktop-window-chrome {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+  z-index: calc(var(--z-dialog) + 10);
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.desktop-drag-strip {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.desktop-window-controls {
+  display: inline-flex;
+  align-items: stretch;
+  height: 100%;
+  flex-shrink: 0;
+  pointer-events: auto;
+  border-bottom-left-radius: var(--radius-md);
+  transition:
+    background-color var(--duration-fast) var(--motion-ease-productive),
+    box-shadow var(--duration-fast) var(--motion-ease-productive);
+}
+
+.desktop-window-chrome.is-scrolled .desktop-window-controls {
+  background-color: var(--topbar-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-xs);
+}
+
+.desktop-win-btn {
+  width: 42px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  color: var(--color-muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--duration-micro) var(--motion-ease-productive),
+    color var(--duration-micro) var(--motion-ease-productive);
+}
+
+.desktop-win-btn:hover {
+  background-color: rgba(28, 30, 33, 0.07);
+  color: var(--color-foreground);
+}
+
+.desktop-win-btn:active {
+  background-color: rgba(28, 30, 33, 0.12);
+}
+
+.desktop-win-btn.close:hover {
+  background-color: var(--color-destructive);
+  color: var(--color-destructive-foreground);
+}
+
+.desktop-win-btn.close:active {
+  background-color: var(--color-destructive-hover);
+  color: var(--color-destructive-foreground);
+}
+
+.desktop-win-btn:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+html[data-desktop-shell="frameless"] .app-sidebar {
+  padding-top: 14px;
+}
+
+html[data-desktop-shell="frameless"] .sidebar-brand {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html[data-desktop-shell="frameless"] .app-content {
+  padding-top: 34px;
+}
+
+@media (min-width: 821px) and (min-height: 560px) {
+  html[data-desktop-shell="frameless"] .app-layout:has(.nodes-workbench) .app-content {
+    padding-top: 34px;
+  }
+}
+
 .app-layout {
   min-height: 100vh;
   display: flex;

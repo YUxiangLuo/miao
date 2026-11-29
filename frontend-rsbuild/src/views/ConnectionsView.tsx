@@ -120,7 +120,7 @@ export function ConnectionsView(props: { app: AppController }) {
 
   return (
     <>
-      <header class="page-header">
+      <header class="page-header" data-tauri-drag-region="true">
         <div>
           <h1 class="page-title">实时连接</h1>
           <p class="page-subtitle">监控活动连接目标、命中规则与实时上下行速率</p>

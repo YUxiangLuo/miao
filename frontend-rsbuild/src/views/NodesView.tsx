@@ -330,7 +330,7 @@ export function NodesView(props: NodesViewProps) {
 
   return (
     <>
-      <header class="nodes-topbar">
+      <header class="nodes-topbar" data-tauri-drag-region="true">
         <div class="nodes-topbar-left">
           <h1 class="page-title">代理节点</h1>
 

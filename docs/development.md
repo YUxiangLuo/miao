@@ -67,9 +67,9 @@ sudo bash install.sh ./target/release/harbor-cli
 - **Windows 本地打包**：安装 Git for Windows、Rust（MSVC）与 VS C++ 生成工具、Bun、Go 后，在仓库根目录执行 `.\desktop\package.cmd`（PowerShell/CMD）或 `./dev.sh build desktop`（Git Bash，可加 `--refresh-kernel`），产物固定输出到 `dist/harbor-windows-amd64-setup.exe` 及 `.sha256`。覆盖安装前先从托盘退出运行中的 `harbor.exe`。
 - **桌面端维护约束**：
   - 参数先校验再提权；`Global\` 互斥量（无权限回退 `Local\`）防多开，已有实例不触发 UAC。
-  - `--minimized` 隐藏创建窗口时不得同步设置 `WS_MAXIMIZE`，延迟到首次可见唤出时最大化。
+  - 默认以 `1240×800` 居中无边框窗口（`decorations(false)` + `shadow(true)` + `resizable(true)`）启动；窗口初始隐藏并预填 `#F2F4F7` 画布底色，等页面加载完成后单次 `show()` 消除白屏与放大跳变，`--minimized` 保持隐藏至首次托盘唤出。
   - 内核运行于独立进程组并绑定 `KILL_ON_JOB_CLOSE` Job Object；停止先发 `CTRL_BREAK_EVENT`，超时强杀并清理 `sing-tun`；配置变更走停止/启动回滚。
-  - 面板仅监听 loopback，端口冲突可回退随机端口；不增加 Tauri 远程 IPC；不编入 VPS 部署、自替换升级与 OpenWrt 安装逻辑（路由保持 404），仅允许白名单内的本仓库 HTTPS Release 页经 `explorer.exe` 在默认浏览器打开。
+  - 面板仅监听 loopback，端口冲突可回退随机端口；仅通过运行期 `CapabilityBuilder` 针对当前实例精确 origin 开放 6 个内置窗口控制原语（拖动/最小化/最大化/关闭/最大化状态查询），不注册自定义 Tauri 命令；不编入 VPS 部署、自替换升级与 OpenWrt 安装逻辑（路由保持 404），仅允许白名单内的本仓库 HTTPS Release 页经 `explorer.exe` 在默认浏览器打开。
   - 升级 `@tauri-apps/cli` 时同步核对 [installer.nsi](../desktop/src-tauri/nsis/installer.nsi) 中的定制钩子。
 
 ## 测试隔离与维护约定

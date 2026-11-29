@@ -165,7 +165,7 @@ export function AppShell(props: { app: AppController }) {
       <Show when={!isMobile()}>
         <aside class="app-sidebar" aria-label="侧边栏">
           <div class="sidebar-top">
-            <div class="sidebar-brand">
+            <div class="sidebar-brand" data-tauri-drag-region="deep">
               <div class="sidebar-brand-main">
                 <LogoIcon size={26} />
                 <span class="sidebar-brand-name">Harbor</span>
