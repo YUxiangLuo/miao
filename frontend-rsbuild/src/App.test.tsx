@@ -432,6 +432,13 @@ describe('Harbor Console integration', () => {
     expect(within(matrix).getByText('1.5x')).toBeInTheDocument()
     expect(within(matrix).getByText('VLESS')).toBeInTheDocument()
 
+    // Fixed workbench keeps topbar outside scrollable node body and removes noisy bottom meters
+    const workbench = container.querySelector('.nodes-workbench')
+    expect(container.querySelector('.nodes-topbar')).toBeInTheDocument()
+    expect(workbench?.querySelector('.nodes-workbench-body')?.contains(matrix)).toBe(true)
+    expect(matrix.querySelector('.node-latency-meter')).toBeNull()
+    expect(matrix.querySelector('.node-card.selected .node-selected-check')).toBeInTheDocument()
+
     // 1. Independent single-node probe does NOT switch strategy or exit node
     await user.click(within(matrix).getByRole('button', { name: '测速节点 大阪极速 02' }))
     expect(await within(matrix).findByText('34 ms')).toBeInTheDocument()

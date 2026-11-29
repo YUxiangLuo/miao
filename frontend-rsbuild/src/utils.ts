@@ -229,8 +229,8 @@ export type DelayTone = 'neutral' | 'timeout' | 'fast' | 'medium' | 'slow'
 export function getDelayTone(delay: number | null | undefined): DelayTone {
   if (delay === undefined || delay === null) return 'neutral'
   if (delay < 0) return 'timeout'
-  if (delay < 80) return 'fast'
-  if (delay < 180) return 'medium'
+  if (delay < 150) return 'fast'
+  if (delay < 350) return 'medium'
   return 'slow'
 }
 

@@ -4,6 +4,7 @@ import {
   formatDelay,
   formatSpeed,
   formatUptime,
+  getDelayTone,
   maskSubscription,
   protocolTone,
   validateHysteria2Obfs,
@@ -25,6 +26,11 @@ describe('formatters', () => {
     expect(formatSpeed(1536)).toBe('1.5 KB/s')
     expect(formatBytes(1048576)).toBe('1.0 MB')
     expect(formatDelay(-1)).toBe('超时')
+    expect(getDelayTone(undefined)).toBe('neutral')
+    expect(getDelayTone(-1)).toBe('timeout')
+    expect(getDelayTone(96)).toBe('fast')
+    expect(getDelayTone(210)).toBe('medium')
+    expect(getDelayTone(480)).toBe('slow')
   })
 
   it('masks subscription display text', () => {

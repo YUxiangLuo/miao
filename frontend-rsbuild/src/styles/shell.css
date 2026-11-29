@@ -262,6 +262,27 @@
   min-width: 0;
 }
 
+/* Desktop Viewport-Locked Workbench: keeps top header, toolbar & filter bar pinned while node grid scrolls */
+@media (min-width: 821px) and (min-height: 560px) {
+  .app-layout:has(.nodes-workbench) {
+    height: 100vh;
+    overflow: clip;
+  }
+
+  .app-layout:has(.nodes-workbench) .app-main {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .app-layout:has(.nodes-workbench) .app-content {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    padding: 20px 32px 20px;
+    gap: 12px;
+  }
+}
+
 .page-header {
   flex-shrink: 0;
   display: flex;
