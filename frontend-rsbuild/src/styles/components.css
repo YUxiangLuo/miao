@@ -232,6 +232,63 @@
   flex-wrap: wrap;
 }
 
+/* Integrated Card & Workbench Toolbars (Proximity: table/matrix owns its controls directly) */
+.workbench-head,
+.surface-toolbar {
+  position: relative;
+  z-index: var(--z-header-popover);
+  flex-shrink: 0;
+  background-color: var(--color-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
+  border-top-left-radius: calc(var(--radius-xl) - 1px);
+  border-top-right-radius: calc(var(--radius-xl) - 1px);
+  transition: box-shadow var(--duration-fast) var(--motion-ease-productive);
+}
+
+.workbench-head.is-scrolled {
+  box-shadow: 0 6px 14px -8px rgba(28, 30, 33, 0.16);
+}
+
+.surface-toolbar,
+.workbench-bar {
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.workbench-subbar {
+  padding: 8px 16px;
+  background-color: var(--color-surface-subtle);
+  border-top: 1px solid var(--color-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.workbench-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.workbench-group.tight {
+  gap: 6px;
+}
+
+.surface-toolbar .studio-search input,
+.workbench-subbar .studio-search input {
+  height: 32px;
+}
+
 .surface-note,
 .surface-hint {
   padding: 10px 18px;
@@ -287,7 +344,7 @@
   border-bottom-right-radius: calc(var(--radius-xl) - 1px);
 }
 
-.surface-box > .hairline-list > .hairline-row:first-child {
+.surface-box > .hairline-list:first-child > .hairline-row:first-child {
   border-top-left-radius: calc(var(--radius-xl) - 1px);
   border-top-right-radius: calc(var(--radius-xl) - 1px);
 }
@@ -575,30 +632,7 @@
   background-color: var(--color-destructive);
 }
 
-/* 6. Toolbars, Segmented Pills & Search (WCAG 1.4.11 >= 3.0:1 control borders) */
-.studio-toolbar {
-  position: relative;
-  z-index: var(--z-header-popover);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.studio-toolbar-left,
-.studio-toolbar-right,
-.studio-toolbar-group,
-.toolbar-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
+/* 6. Segmented Pills & Search (WCAG 1.4.11 >= 3.0:1 control borders) */
 .seg-rail,
 .connections-pills {
   display: inline-flex;
@@ -1559,6 +1593,16 @@ textarea:focus {
 
   .form-grid.two {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .surface-toolbar,
+  .workbench-bar,
+  .workbench-subbar {
+    padding: 10px 14px;
+  }
+
+  .workbench-group {
+    max-width: 100%;
   }
 
   .studio-search,

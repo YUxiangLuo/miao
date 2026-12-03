@@ -93,12 +93,17 @@ html[data-desktop-shell="frameless"] .sidebar-brand {
 }
 
 html[data-desktop-shell="frameless"] .app-content {
-  padding-top: 34px;
+  padding-top: 36px;
+}
+
+/* Keep right-edge slide-over drawers' close buttons clear of the 32px frameless window chrome */
+html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
+  padding-top: 44px;
 }
 
 @media (min-width: 821px) and (min-height: 560px) {
-  html[data-desktop-shell="frameless"] .app-layout:has(.nodes-workbench) .app-content {
-    padding-top: 34px;
+  html[data-desktop-shell="frameless"] .app-layout:has(.workspace-workbench) .app-content {
+    padding-top: 36px;
   }
 }
 
@@ -364,19 +369,19 @@ html[data-desktop-shell="frameless"] .app-content {
   min-width: 0;
 }
 
-/* Desktop Viewport-Locked Workbench: keeps top header, toolbar & filter bar pinned while node grid scrolls */
+/* Desktop Viewport-Locked Workbench: keeps top header & integrated card toolbar pinned while body scrolls */
 @media (min-width: 821px) and (min-height: 560px) {
-  .app-layout:has(.nodes-workbench) {
+  .app-layout:has(.workspace-workbench) {
     height: 100vh;
     overflow: clip;
   }
 
-  .app-layout:has(.nodes-workbench) .app-main {
+  .app-layout:has(.workspace-workbench) .app-main {
     height: 100%;
     min-height: 0;
   }
 
-  .app-layout:has(.nodes-workbench) .app-content {
+  .app-layout:has(.workspace-workbench) .app-content {
     flex: 1;
     height: 100%;
     min-height: 0;
@@ -385,13 +390,28 @@ html[data-desktop-shell="frameless"] .app-content {
   }
 }
 
-.page-header {
+/* Top-Right Sanctuary: page headers carry left-aligned identity/tabs only; right side remains an unobstructed drag strip */
+.page-header,
+.workspace-topbar {
   flex-shrink: 0;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.page-header {
+  align-items: flex-start;
+}
+
+.workspace-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .page-title {
@@ -408,13 +428,6 @@ html[data-desktop-shell="frameless"] .app-content {
   font-size: var(--text-table);
   color: var(--color-muted-foreground);
   line-height: 1.45;
-}
-
-.page-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 /* Mobile Header Stack & 4-Column Dock (rendered only below 820px) */

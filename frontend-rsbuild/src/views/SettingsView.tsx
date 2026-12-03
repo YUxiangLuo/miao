@@ -12,6 +12,7 @@ type AppController = ReturnType<typeof useAppController>
 
 export interface SettingsViewProps {
   app: AppController
+  banners?: JSX.Element
   onOpenSchedule: () => void
 }
 
@@ -42,6 +43,8 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           <p class="page-subtitle">自动化刷新策略、AI 接入协议（MCP）、界面动效与版本更新</p>
         </div>
       </header>
+
+      {props.banners}
 
       {/* Group 1: Automation & MCP */}
       <section class="surface-box" aria-label="自动化与外部集成">

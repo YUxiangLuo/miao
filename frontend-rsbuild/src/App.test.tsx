@@ -432,9 +432,18 @@ describe('Harbor Console integration', () => {
     expect(within(matrix).getByText('1.5x')).toBeInTheDocument()
     expect(within(matrix).getByText('VLESS')).toBeInTheDocument()
 
-    // Fixed workbench keeps topbar outside scrollable node body and removes noisy bottom meters
-    const workbench = container.querySelector('.nodes-workbench')
-    expect(container.querySelector('.nodes-topbar')).toBeInTheDocument()
+    // Fixed workbench keeps topbar free of right-side controls (Top-Right Sanctuary)
+    // and fuses strategy, sort & batch speed-test controls directly into the workbench header
+    const workbench = container.querySelector('.nodes-workbench') as HTMLElement | null
+    const topbar = container.querySelector('.nodes-topbar') as HTMLElement | null
+    const workbenchHead = workbench?.querySelector('.nodes-workbench-head') as HTMLElement | null
+    expect(topbar).toBeInTheDocument()
+    expect(topbar?.querySelector('.nodes-topbar-right')).toBeNull()
+    expect(within(topbar!).queryByRole('button', { name: '选路方式' })).toBeNull()
+    expect(within(topbar!).queryByRole('button', { name: '批量测速' })).toBeNull()
+    expect(within(workbenchHead!).getByRole('button', { name: '选路方式' })).toBeInTheDocument()
+    expect(within(workbenchHead!).getByRole('group', { name: '节点排序方式' })).toBeInTheDocument()
+    expect(within(workbenchHead!).getByRole('button', { name: '批量测速' })).toBeInTheDocument()
     expect(workbench?.querySelector('.nodes-workbench-body')?.contains(matrix)).toBe(true)
     expect(matrix.querySelector('.node-latency-meter')).toBeNull()
     expect(matrix.querySelector('.node-card.selected .node-selected-check')).toBeInTheDocument()
@@ -466,5 +475,109 @@ describe('Harbor Console integration', () => {
       const posts = fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')
       expect(posts.map(([u]) => u)).toEqual(['/api/node-select', '/api/proxy/switch'])
     })
+  })
+
+  it('enforces proximity and top-right sanctuary across Sources, Routing, Connections, and alert banners', async () => {
+    const fetchMock = rs.fn(async (input) => {
+      const url = String(input)
+      if (url === '/api/status') {
+        return jsonResponse({
+          success: true,
+          data: statusMock({
+            running: true,
+            ready: true,
+            node_select: 'fastest_hk',
+            requested_node_select: 'fastest_hk',
+            multiplier_options: ['2', '5'],
+            max_multiplier: '5',
+          }),
+        })
+      }
+      if (url === '/api/subs') return jsonResponse({ success: true, data: [subMock()] })
+      if (url === '/api/nodes') return jsonResponse({ success: true, data: [nodeMock({ tag: 'hk-01' })] })
+      if (url === '/api/rules') return jsonResponse({ success: true, data: [] })
+      if (url === '/api/terminals') {
+        return jsonResponse({
+          success: true,
+          data: [{ ip: '192.168.8.10', name: '设计工作站' }],
+        })
+      }
+      if (url === '/api/access-ports') {
+        return jsonResponse({
+          success: true,
+          data: [{ id: 'ap-20101', name: '端口 A', port: 20101, outbound: 'missing-node', has_auth: false, blocked: true }],
+        })
+      }
+      if (url === '/api/version') {
+        return jsonResponse({ success: true, data: { current: '0.53.0', latest: null, has_update: false } })
+      }
+      if (url === '/api/clash/proxies') {
+        return jsonResponse({
+          proxies: { proxy: { type: 'URLTest', now: 'hk-01', all: ['hk-01'] } },
+        })
+      }
+      if (url === '/api/clash/connections') {
+        return jsonResponse({ connections: [], uploadTotal: 0, downloadTotal: 0 })
+      }
+      if (url.includes('/delay')) return jsonResponse({ delay: 28 })
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    rs.stubGlobal('fetch', fetchMock)
+    stubMatchMedia()
+    const user = userEvent.setup()
+    const { container } = render(() => <App />)
+
+    // 1. Alert banner renders AFTER the page header (never above it in the window-chrome zone)
+    const nodesHeader = (await screen.findByRole('heading', { name: '代理节点' })).closest('header')!
+    const alertBanner = await screen.findByRole('alert')
+    expect(nodesHeader.compareDocumentPosition(alertBanner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(nodesHeader).queryByRole('button', { name: '最高倍率限制' })).toBeNull()
+
+    // Multiplier selector lives inside the node workbench head alongside strategy
+    const poolSection = screen.getByRole('region', { name: '默认代理出口' })
+    expect(within(poolSection).getByRole('button', { name: '选路方式' })).toBeInTheDocument()
+    expect(within(poolSection).getByRole('button', { name: '最高倍率限制' })).toBeInTheDocument()
+
+    // 2. NodesView -> 节点源管理: creation actions live inside their own cards, not top-right header
+    await user.click(screen.getByRole('button', { name: /节点源管理/ }))
+    const subsRegion = await screen.findByRole('region', { name: '订阅源' })
+    const manualRegion = screen.getByRole('region', { name: '手动节点' })
+    expect(within(nodesHeader).queryByRole('button', { name: '添加订阅' })).toBeNull()
+    expect(within(nodesHeader).queryByRole('button', { name: '添加节点' })).toBeNull()
+    expect(within(subsRegion).getByRole('button', { name: '添加订阅' })).toBeInTheDocument()
+    expect(within(manualRegion).getByRole('button', { name: '添加节点' })).toBeInTheDocument()
+
+    // 3. RoutingView: page header carries title + tabs only; each table owns its search, filter & CTA
+    const nav = screen.getByRole('navigation', { name: '主导航' })
+    await user.click(within(nav).getByRole('button', { name: /分流隔离/ }))
+    const routingHeader = (await screen.findByRole('heading', { name: '分流隔离' })).closest('header')!
+    expect(container.querySelector('.studio-toolbar')).toBeNull()
+    expect(within(routingHeader).queryByRole('button', { name: '新建端口' })).toBeNull()
+    const portsRegion = screen.getByRole('region', { name: '独立代理端口列表' })
+    expect(within(portsRegion).getByRole('searchbox', { name: '搜索独立端口' })).toBeInTheDocument()
+    expect(within(portsRegion).getByRole('button', { name: '新建端口' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /局域网设备/ }))
+    const devicesRegion = screen.getByRole('region', { name: '局域网设备列表' })
+    expect(within(routingHeader).queryByRole('button', { name: '登记设备' })).toBeNull()
+    expect(within(devicesRegion).getByRole('searchbox', { name: '搜索局域网设备' })).toBeInTheDocument()
+    expect(within(devicesRegion).getByRole('button', { name: '按出口策略筛选' })).toBeInTheDocument()
+    expect(within(devicesRegion).getByRole('button', { name: '登记设备' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /自定义规则/ }))
+    const rulesRegion = screen.getByRole('region', { name: '自定义规则列表' })
+    expect(within(routingHeader).queryByRole('button', { name: '新建规则' })).toBeNull()
+    expect(within(rulesRegion).getByRole('searchbox', { name: '搜索规则' })).toBeInTheDocument()
+    expect(within(rulesRegion).getByRole('button', { name: '新建规则' })).toBeInTheDocument()
+
+    // 4. ConnectionsView: header stays empty on the right; telemetry, filters & connectivity check fuse into list card
+    await user.click(within(nav).getByRole('button', { name: /实时连接/ }))
+    const connHeader = (await screen.findByRole('heading', { name: '实时连接' })).closest('header')!
+    const connRegion = screen.getByRole('region', { name: '实时连接列表' })
+    expect(within(connHeader).queryByRole('button', { name: '连接检查' })).toBeNull()
+    expect(within(connRegion).getByRole('button', { name: '连接检查' })).toBeInTheDocument()
+    expect(within(connRegion).getByRole('group', { name: '出口通道筛选' })).toBeInTheDocument()
+    expect(within(connRegion).getByRole('searchbox', { name: '搜索实时连接' })).toBeInTheDocument()
   })
 })

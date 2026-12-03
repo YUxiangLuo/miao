@@ -164,4 +164,19 @@ describe('Harbor Industrial Light Design System Contracts', () => {
       }
     }
   })
+
+  it('keeps frameless desktop window chrome clear of main content and right-edge drawers', () => {
+    const shellCss = readFileSync(resolve(STYLES_DIR, 'shell.css'), 'utf8')
+    const chromeHeightMatch = /\.desktop-window-chrome\s*\{[\s\S]*?height:\s*(\d+)px;/m.exec(shellCss)
+    expect(chromeHeightMatch).not.toBeNull()
+    const chromeHeight = Number.parseInt(chromeHeightMatch![1], 10)
+
+    const contentTopMatch = /html\[data-desktop-shell="frameless"\]\s+\.app-content\s*\{[\s\S]*?padding-top:\s*(\d+)px;/m.exec(shellCss)
+    expect(contentTopMatch).not.toBeNull()
+    expect(Number.parseInt(contentTopMatch![1], 10)).toBeGreaterThanOrEqual(chromeHeight)
+
+    const drawerTopMatch = /html\[data-desktop-shell="frameless"\]\s+\.modal-card\.drawer-panel\s*\{[\s\S]*?padding-top:\s*(\d+)px;/m.exec(shellCss)
+    expect(drawerTopMatch).not.toBeNull()
+    expect(Number.parseInt(drawerTopMatch![1], 10)).toBeGreaterThanOrEqual(chromeHeight + 12)
+  })
 })

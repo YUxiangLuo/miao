@@ -73,7 +73,7 @@ function describeRuleTarget(rule: RuleInfo): {
   return { tone: 'emerald', text: cleanNodeDisplay(rule.target).name }
 }
 
-export function RoutingView(props: { app: AppController }): JSX.Element {
+export function RoutingView(props: { app: AppController; banners?: JSX.Element }): JSX.Element {
   const app = () => props.app
 
   const [deviceFilter, setDeviceFilter] = createSignal<DeviceFilter>('all')
@@ -534,141 +534,53 @@ export function RoutingView(props: { app: AppController }): JSX.Element {
     }
   }
 
-  const searchAriaLabel = () => (
-    activeTab() === 'devices'
-      ? '搜索局域网设备'
-      : activeTab() === 'ports'
-        ? '搜索独立端口'
-        : '搜索规则'
-  )
-
-  const searchPlaceholder = () => (
-    activeTab() === 'devices'
-      ? '搜索名称、标签、IP 或 MAC…'
-      : activeTab() === 'ports'
-        ? '搜索端口名称、端口号或节点…'
-        : '搜索域名、IP 或出口…'
-  )
-
   return (
     <>
-      <header class="page-header" data-tauri-drag-region="true">
-        <div>
+      <header class="workspace-topbar" data-tauri-drag-region="true">
+        <div class="workspace-topbar-left">
           <h1 class="page-title">分流隔离</h1>
-          <p class="page-subtitle">按局域网设备、本地独立端口或匹配规则绑定专属流量出口</p>
-        </div>
-        <div class="page-actions">
-          <Show when={activeTab() === 'devices' && app().terminalsSupported()}>
-            <Button
-              tone="primary"
-              size="sm"
-              icon={<PlusIcon size={ICON.xs} />}
-              onClick={openCreateDeviceDialog}
-            >
-              登记设备
-            </Button>
-          </Show>
 
-          <Show when={activeTab() === 'ports' && app().accessPortsSupported()}>
-            <Button
-              tone="primary"
-              size="sm"
-              icon={<PlusIcon size={ICON.xs} />}
-              onClick={openCreatePortDialog}
+          <div class="seg-rail" role="group" aria-label="分流隔离维度">
+            <button
+              type="button"
+              class={['seg-btn', { active: activeTab() === 'devices' }]}
+              aria-pressed={activeTab() === 'devices' ? 'true' : 'false'}
+              onClick={() => switchTab('devices')}
             >
-              新建端口
-            </Button>
-          </Show>
+              <span>局域网设备 ({terminalRows().length})</span>
+              <Show when={failClosedSeatCount() > 0}>
+                <span class="status-dot crimson" aria-hidden="true" />
+              </Show>
+            </button>
 
-          <Show when={activeTab() === 'rules'}>
-            <Button
-              tone="primary"
-              size="sm"
-              icon={<PlusIcon size={ICON.xs} />}
-              onClick={() => setRuleDrawerOpen(true)}
+            <button
+              type="button"
+              class={['seg-btn', { active: activeTab() === 'ports' }]}
+              aria-pressed={activeTab() === 'ports' ? 'true' : 'false'}
+              onClick={() => switchTab('ports')}
             >
-              新建规则
-            </Button>
-          </Show>
+              <span>独立代理端口 ({accessPortRows().length})</span>
+              <Show when={failClosedPortCount() > 0}>
+                <span class="status-dot crimson" aria-hidden="true" />
+              </Show>
+            </button>
+
+            <button
+              type="button"
+              class={['seg-btn', { active: activeTab() === 'rules' }]}
+              aria-pressed={activeTab() === 'rules' ? 'true' : 'false'}
+              onClick={() => switchTab('rules')}
+            >
+              <span>自定义规则 ({generalRules().length})</span>
+              <Show when={skippedGeneralRuleCount() > 0}>
+                <span class="status-dot crimson" aria-hidden="true" />
+              </Show>
+            </button>
+          </div>
         </div>
       </header>
 
-      <div class="studio-toolbar">
-        <div class="seg-rail" role="group" aria-label="分流隔离维度">
-          <button
-            type="button"
-            class={['seg-btn', { active: activeTab() === 'devices' }]}
-            aria-pressed={activeTab() === 'devices' ? 'true' : 'false'}
-            onClick={() => switchTab('devices')}
-          >
-            <span>局域网设备 ({terminalRows().length})</span>
-            <Show when={failClosedSeatCount() > 0}>
-              <span class="status-dot crimson" aria-hidden="true" />
-            </Show>
-          </button>
-
-          <button
-            type="button"
-            class={['seg-btn', { active: activeTab() === 'ports' }]}
-            aria-pressed={activeTab() === 'ports' ? 'true' : 'false'}
-            onClick={() => switchTab('ports')}
-          >
-            <span>独立代理端口 ({accessPortRows().length})</span>
-            <Show when={failClosedPortCount() > 0}>
-              <span class="status-dot crimson" aria-hidden="true" />
-            </Show>
-          </button>
-
-          <button
-            type="button"
-            class={['seg-btn', { active: activeTab() === 'rules' }]}
-            aria-pressed={activeTab() === 'rules' ? 'true' : 'false'}
-            onClick={() => switchTab('rules')}
-          >
-            <span>自定义规则 ({generalRules().length})</span>
-            <Show when={skippedGeneralRuleCount() > 0}>
-              <span class="status-dot crimson" aria-hidden="true" />
-            </Show>
-          </button>
-        </div>
-
-        <div class="studio-toolbar-right">
-          <Show when={activeTab() === 'devices'}>
-            <SelectPopover
-              ariaLabel="按出口策略筛选"
-              size="sm"
-              align="right"
-              value={deviceFilter()}
-              options={DEVICE_FILTER_OPTIONS}
-              searchableThreshold={10}
-              onChange={(val) => setDeviceFilter(val as DeviceFilter)}
-            />
-          </Show>
-
-          <Show when={activeTab() === 'rules' && deviceRuleCount() > 0}>
-            <SelectPopover
-              ariaLabel="规则显示范围"
-              size="sm"
-              align="right"
-              value={ruleScope()}
-              options={ruleScopeOptions()}
-              searchableThreshold={10}
-              onChange={(val) => setRuleScope(val as RuleScopeFilter)}
-            />
-          </Show>
-
-          <div class="studio-search">
-            <SearchIcon size={ICON.sm} />
-            <input
-              type="search"
-              aria-label={searchAriaLabel()}
-              placeholder={searchPlaceholder()}
-              value={query()}
-              onInput={(e) => setQuery(e.currentTarget.value)}
-            />
-          </div>
-        </div>
-      </div>
+      {props.banners}
 
       {/* Graceful Read-Only Fallback Banners for Older Backends */}
       <Show when={activeTab() === 'devices' && !app().terminalsSupported()}>
@@ -696,6 +608,43 @@ export function RoutingView(props: { app: AppController }): JSX.Element {
       {/* Tab 1: LAN Devices */}
       <Show when={activeTab() === 'devices'}>
         <section class="surface-box" aria-label="局域网设备列表">
+          <div class="surface-toolbar">
+            <div class="workbench-group">
+              <div class="studio-search">
+                <SearchIcon size={ICON.sm} />
+                <input
+                  type="search"
+                  aria-label="搜索局域网设备"
+                  placeholder="搜索名称、标签、IP 或 MAC…"
+                  value={query()}
+                  onInput={(e) => setQuery(e.currentTarget.value)}
+                />
+              </div>
+
+              <SelectPopover
+                ariaLabel="按出口策略筛选"
+                size="sm"
+                align="left"
+                value={deviceFilter()}
+                options={DEVICE_FILTER_OPTIONS}
+                searchableThreshold={10}
+                onChange={(val) => setDeviceFilter(val as DeviceFilter)}
+              />
+            </div>
+
+            <Show when={app().terminalsSupported()}>
+              <div class="surface-actions">
+                <Button
+                  tone="primary"
+                  size="sm"
+                  icon={<PlusIcon size={ICON.xs} />}
+                  onClick={openCreateDeviceDialog}
+                >
+                  登记设备
+                </Button>
+              </div>
+            </Show>
+          </div>
           <Show
             when={filteredDevices().length > 0}
             fallback={
@@ -789,6 +738,34 @@ export function RoutingView(props: { app: AppController }): JSX.Element {
       {/* Tab 2: Independent Local Proxy Ports */}
       <Show when={activeTab() === 'ports'}>
         <section class="surface-box" aria-label="独立代理端口列表">
+          <div class="surface-toolbar">
+            <div class="workbench-group">
+              <div class="studio-search">
+                <SearchIcon size={ICON.sm} />
+                <input
+                  type="search"
+                  aria-label="搜索独立端口"
+                  placeholder="搜索端口名称、端口号或节点…"
+                  value={query()}
+                  onInput={(e) => setQuery(e.currentTarget.value)}
+                />
+              </div>
+            </div>
+
+            <Show when={app().accessPortsSupported()}>
+              <div class="surface-actions">
+                <Button
+                  tone="primary"
+                  size="sm"
+                  icon={<PlusIcon size={ICON.xs} />}
+                  onClick={openCreatePortDialog}
+                >
+                  新建端口
+                </Button>
+              </div>
+            </Show>
+          </div>
+
           <div class="surface-note">
             <span>
               每个独立端口同时监听 HTTP 与 SOCKS5，可将不同浏览器或业务客户端固定绑定到指定出口（节点离线自动熔断）。
@@ -808,7 +785,7 @@ export function RoutingView(props: { app: AppController }): JSX.Element {
             when={filteredPorts().length > 0}
             fallback={
               <div class="empty-state">
-                暂未创建独立代理端口，点击右上角「新建端口」即可开放本地 HTTP / SOCKS5 监听入口。
+                暂未创建独立代理端口，点击上方「新建端口」即可开放本地 HTTP / SOCKS5 监听入口。
               </div>
             }
           >
@@ -911,6 +888,44 @@ export function RoutingView(props: { app: AppController }): JSX.Element {
       {/* Tab 3: Custom Routing Rules */}
       <Show when={activeTab() === 'rules'}>
         <section class="surface-box" aria-label="自定义规则列表">
+          <div class="surface-toolbar">
+            <div class="workbench-group">
+              <div class="studio-search">
+                <SearchIcon size={ICON.sm} />
+                <input
+                  type="search"
+                  aria-label="搜索规则"
+                  placeholder="搜索域名、IP 或出口…"
+                  value={query()}
+                  onInput={(e) => setQuery(e.currentTarget.value)}
+                />
+              </div>
+
+              <Show when={deviceRuleCount() > 0}>
+                <SelectPopover
+                  ariaLabel="规则显示范围"
+                  size="sm"
+                  align="left"
+                  value={ruleScope()}
+                  options={ruleScopeOptions()}
+                  searchableThreshold={10}
+                  onChange={(val) => setRuleScope(val as RuleScopeFilter)}
+                />
+              </Show>
+            </div>
+
+            <div class="surface-actions">
+              <Button
+                tone="primary"
+                size="sm"
+                icon={<PlusIcon size={ICON.xs} />}
+                onClick={() => setRuleDrawerOpen(true)}
+              >
+                新建规则
+              </Button>
+            </div>
+          </div>
+
           <div class="surface-note">
             <span>
               匹配顺序：独立代理端口 → 内网与大陆直连（规则分流模式）→ 设备与自定义规则 → 默认代理出口
@@ -922,7 +937,7 @@ export function RoutingView(props: { app: AppController }): JSX.Element {
             fallback={
               <div class="empty-state">
                 {app().rules().length === 0
-                  ? '暂无自定义分流规则，点击右上角「新建规则」添加。'
+                  ? '暂无自定义分流规则，点击上方「新建规则」添加。'
                   : ruleScope() === 'general' && deviceRuleCount() > 0 && !query().trim()
                     ? `当前仅有 ${deviceRuleCount()} 条局域网设备绑定规则，可在「局域网设备」标签页集中管理。`
                     : '没有匹配当前筛选条件的规则。'}

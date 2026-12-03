@@ -1,4 +1,5 @@
 import { For, Show, createMemo, createProjection, createSignal, flush } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import { ICON } from '../tokens'
 import { flashSurface, flipElements, usePresence } from '../motion'
 import { Button, ProgressBar } from '../components/ui'
@@ -34,6 +35,7 @@ type NodeSortMode = 'default' | 'latency'
 
 export interface NodesViewProps {
   app: AppController
+  banners?: JSX.Element
   onInspectSub: (sub: SubStatus) => void
   onOpenSchedule: () => void
 }
@@ -271,8 +273,6 @@ export function NodesView(props: NodesViewProps) {
     exitDurationToken: 'fast',
   })
 
-  const showWorkbenchHead = createMemo(() => showFilterBar() || progressPresence.mounted())
-
   const telemetryProgressPercent = createMemo(() => {
     const bp = app().batchProgress?.()
     if (isBatchTesting() && bp && bp.total > 0) {
@@ -330,8 +330,8 @@ export function NodesView(props: NodesViewProps) {
 
   return (
     <>
-      <header class="nodes-topbar" data-tauri-drag-region="true">
-        <div class="nodes-topbar-left">
+      <header class="nodes-topbar workspace-topbar" data-tauri-drag-region="true">
+        <div class="nodes-topbar-left workspace-topbar-left">
           <h1 class="page-title">代理节点</h1>
 
           <div class="seg-rail" role="group" aria-label="代理节点视图切换">
@@ -361,176 +361,159 @@ export function NodesView(props: NodesViewProps) {
             </button>
           </div>
         </div>
-
-        <div class="nodes-topbar-right">
-          <Show when={tab() === 'pool'}>
-            <SelectPopover
-              ariaLabel="选路方式"
-              size="sm"
-              align="right"
-              value={requestedSelect()}
-              options={STRATEGY_OPTIONS}
-              disabled={app().pendingActions().has('nodeSelect')}
-              searchableThreshold={10}
-              onChange={(val) => {
-                void app().handleSetNodeSelect(val as NodeSelect)
-              }}
-            />
-
-            <Show when={requestedSelect() !== 'manual' && app().status().multiplier_options.length > 0}>
-              <SelectPopover
-                ariaLabel="最高倍率限制"
-                size="sm"
-                align="right"
-                value={app().status().max_multiplier ?? ''}
-                options={multiplierOptions()}
-                searchableThreshold={12}
-                onChange={(val) => {
-                  void app().handleSetMaxMultiplier(val === '' ? null : val)
-                }}
-              />
-            </Show>
-
-            <Show when={app().status().ready && candidateNodes().length > 1}>
-              <div class="seg-rail" role="group" aria-label="节点排序方式">
-                <button
-                  type="button"
-                  class={['seg-btn', { active: sortBy() === 'default' }]}
-                  aria-pressed={sortBy() === 'default' ? 'true' : 'false'}
-                  onClick={() => changeSortMode('default')}
-                >
-                  <span>默认</span>
-                </button>
-                <button
-                  type="button"
-                  class={['seg-btn', { active: sortBy() === 'latency' }]}
-                  aria-pressed={sortBy() === 'latency' ? 'true' : 'false'}
-                  onClick={() => changeSortMode('latency')}
-                >
-                  <ListFilterIcon size={12} />
-                  <span>按延迟</span>
-                </button>
-              </div>
-            </Show>
-
-            <Show when={app().status().ready && candidateNodes().length > 0}>
-              <Show
-                when={isBatchTesting()}
-                fallback={
-                  <Button
-                    tone="secondary"
-                    size="sm"
-                    icon={<ZapIcon size={ICON.xs} />}
-                    disabled={probeTargetNodes().length === 0}
-                    onClick={() => app().handleTestGroupDelays(
-                      app().primaryGroupName() || 'proxy',
-                      probeTargetNodes(),
-                    )}
-                  >
-                    {isFilteredScope() ? `测速筛选 (${probeTargetNodes().length})` : '批量测速'}
-                  </Button>
-                }
-              >
-                <Button
-                  tone="secondary"
-                  size="sm"
-                  icon={<SquareIcon size={ICON.xs} />}
-                  onClick={() => app().handleCancelGroupDelays()}
-                >
-                  停止测速
-                </Button>
-              </Show>
-            </Show>
-          </Show>
-
-          <Show when={tab() === 'sources'}>
-            <Button
-              tone="secondary"
-              size="sm"
-              icon={<PlusIcon size={ICON.xs} />}
-              onClick={openAddSubscription}
-            >
-              添加订阅
-            </Button>
-            <Button
-              tone="primary"
-              size="sm"
-              icon={<ListPlusIcon size={ICON.xs} />}
-              onClick={() => app().openNodeModal('link')}
-            >
-              添加节点
-            </Button>
-          </Show>
-        </div>
       </header>
+
+      {props.banners}
 
       {/* Tab 1: Default Proxy Exit & Precision Node Matrix */}
       <Show when={tab() === 'pool'}>
-        <section class="surface-box nodes-workbench" aria-label="默认代理出口">
+        <section class="surface-box nodes-workbench workspace-workbench" aria-label="默认代理出口">
           <h2 class="sr-only">默认代理出口</h2>
 
-          <Show when={showWorkbenchHead()}>
-            <div class={['nodes-workbench-head', { 'is-scrolled': listScrolled() }]}>
-              <Show when={showFilterBar()}>
-                <div class="nodes-filter-bar">
-                  <div class="nodes-region-tabs" role="group" aria-label="地区筛选">
-                    <For each={regionBuckets()} keyed={(bucket) => bucket.id}>
-                      {(bucket) => (
-                        <button
-                          type="button"
-                          class={['nodes-region-tab', { active: region() === bucket().id }]}
-                          aria-pressed={region() === bucket().id ? 'true' : 'false'}
-                          onClick={() => changeRegion(bucket().id)}
-                        >
-                          <span>{REGION_LABELS[bucket().id]}</span>
-                          <span class="nodes-region-count num">{bucket().count}</span>
-                        </button>
-                      )}
-                    </For>
-                  </div>
+          <div class={['nodes-workbench-head', 'workbench-head', { 'is-scrolled': listScrolled() }]}>
+            <div class="workbench-bar">
+              <div class="workbench-group tight">
+                <SelectPopover
+                  ariaLabel="选路方式"
+                  size="sm"
+                  align="left"
+                  value={requestedSelect()}
+                  options={STRATEGY_OPTIONS}
+                  disabled={app().pendingActions().has('nodeSelect')}
+                  searchableThreshold={10}
+                  onChange={(val) => {
+                    void app().handleSetNodeSelect(val as NodeSelect)
+                  }}
+                />
 
-                  <Show when={candidateNodes().length > 8}>
-                    <div class="studio-search">
-                      <SearchIcon size={ICON.sm} />
-                      <input
-                        type="search"
-                        aria-label="搜索候选节点"
-                        placeholder="搜索节点或地区…"
-                        value={query()}
-                        onInput={(e) => {
-                          setQuery(e.currentTarget.value)
-                          resetMatrixScroll()
-                        }}
-                      />
+                <Show when={requestedSelect() !== 'manual' && app().status().multiplier_options.length > 0}>
+                  <SelectPopover
+                    ariaLabel="最高倍率限制"
+                    size="sm"
+                    align="left"
+                    value={app().status().max_multiplier ?? ''}
+                    options={multiplierOptions()}
+                    searchableThreshold={12}
+                    onChange={(val) => {
+                      void app().handleSetMaxMultiplier(val === '' ? null : val)
+                    }}
+                  />
+                </Show>
+              </div>
+
+              <Show when={app().status().ready && candidateNodes().length > 0}>
+                <div class="workbench-group">
+                  <Show when={candidateNodes().length > 1}>
+                    <div class="seg-rail" role="group" aria-label="节点排序方式">
+                      <button
+                        type="button"
+                        class={['seg-btn', { active: sortBy() === 'default' }]}
+                        aria-pressed={sortBy() === 'default' ? 'true' : 'false'}
+                        onClick={() => changeSortMode('default')}
+                      >
+                        <span>默认</span>
+                      </button>
+                      <button
+                        type="button"
+                        class={['seg-btn', { active: sortBy() === 'latency' }]}
+                        aria-pressed={sortBy() === 'latency' ? 'true' : 'false'}
+                        onClick={() => changeSortMode('latency')}
+                      >
+                        <ListFilterIcon size={12} />
+                        <span>按延迟</span>
+                      </button>
                     </div>
+                  </Show>
+
+                  <Show
+                    when={isBatchTesting()}
+                    fallback={
+                      <Button
+                        tone="secondary"
+                        size="sm"
+                        icon={<ZapIcon size={ICON.xs} />}
+                        disabled={probeTargetNodes().length === 0}
+                        onClick={() => app().handleTestGroupDelays(
+                          app().primaryGroupName() || 'proxy',
+                          probeTargetNodes(),
+                        )}
+                      >
+                        {isFilteredScope() ? `测速筛选 (${probeTargetNodes().length})` : '批量测速'}
+                      </Button>
+                    }
+                  >
+                    <Button
+                      tone="secondary"
+                      size="sm"
+                      icon={<SquareIcon size={ICON.xs} />}
+                      onClick={() => app().handleCancelGroupDelays()}
+                    >
+                      停止测速
+                    </Button>
                   </Show>
                 </div>
               </Show>
-
-              <Show when={progressPresence.mounted()}>
-                <div
-                  ref={setProgressEl}
-                  class="nodes-progress-strip"
-                  data-motion="reveal"
-                  data-motion-state={progressPresence.motionState()}
-                  role="status"
-                  aria-live="polite"
-                >
-                  <div class="nodes-progress-meta num">
-                    <LoaderCircleIcon size={12} class="spin" />
-                    <span>
-                      正在测速 <strong>{app().batchProgress?.()?.completed ?? 0}</strong> / {app().batchProgress?.()?.total ?? probeTargetNodes().length}
-                    </span>
-                  </div>
-                  <ProgressBar
-                    label="节点测速进度"
-                    value={telemetryProgressPercent()}
-                    tone="primary"
-                  />
-                </div>
-              </Show>
             </div>
-          </Show>
+
+            <Show when={showFilterBar()}>
+              <div class="nodes-filter-bar workbench-subbar">
+                <div class="nodes-region-tabs" role="group" aria-label="地区筛选">
+                  <For each={regionBuckets()} keyed={(bucket) => bucket.id}>
+                    {(bucket) => (
+                      <button
+                        type="button"
+                        class={['nodes-region-tab', { active: region() === bucket().id }]}
+                        aria-pressed={region() === bucket().id ? 'true' : 'false'}
+                        onClick={() => changeRegion(bucket().id)}
+                      >
+                        <span>{REGION_LABELS[bucket().id]}</span>
+                        <span class="nodes-region-count num">{bucket().count}</span>
+                      </button>
+                    )}
+                  </For>
+                </div>
+
+                <Show when={candidateNodes().length > 8}>
+                  <div class="studio-search">
+                    <SearchIcon size={ICON.sm} />
+                    <input
+                      type="search"
+                      aria-label="搜索候选节点"
+                      placeholder="搜索节点或地区…"
+                      value={query()}
+                      onInput={(e) => {
+                        setQuery(e.currentTarget.value)
+                        resetMatrixScroll()
+                      }}
+                    />
+                  </div>
+                </Show>
+              </div>
+            </Show>
+
+            <Show when={progressPresence.mounted()}>
+              <div
+                ref={setProgressEl}
+                class="nodes-progress-strip"
+                data-motion="reveal"
+                data-motion-state={progressPresence.motionState()}
+                role="status"
+                aria-live="polite"
+              >
+                <div class="nodes-progress-meta num">
+                  <LoaderCircleIcon size={12} class="spin" />
+                  <span>
+                    正在测速 <strong>{app().batchProgress?.()?.completed ?? 0}</strong> / {app().batchProgress?.()?.total ?? probeTargetNodes().length}
+                  </span>
+                </div>
+                <ProgressBar
+                  label="节点测速进度"
+                  value={telemetryProgressPercent()}
+                  tone="primary"
+                />
+              </div>
+            </Show>
+          </div>
 
           <div
             ref={(el) => { scrollBodyEl = el }}
@@ -751,6 +734,14 @@ export function NodesView(props: NodesViewProps) {
               >
                 刷新全部
               </Button>
+              <Button
+                tone="primary"
+                size="sm"
+                icon={<PlusIcon size={ICON.xs} />}
+                onClick={openAddSubscription}
+              >
+                添加订阅
+              </Button>
             </div>
           </div>
 
@@ -819,7 +810,7 @@ export function NodesView(props: NodesViewProps) {
             when={app().subs().length > 0}
             fallback={
               <div class="empty-state">
-                尚未添加订阅源，点击右上角「添加订阅」接入 Clash YAML 订阅链接。
+                尚未添加订阅源，点击上方「添加订阅」接入 Clash YAML 订阅链接。
               </div>
             }
           >
@@ -878,8 +869,8 @@ export function NodesView(props: NodesViewProps) {
               <span>手动节点</span>
               <span class="mono-tag num">{manualLines().length}</span>
             </h2>
-            <Show when={app().status().vps_supported !== false}>
-              <div class="surface-actions">
+            <div class="surface-actions">
+              <Show when={app().status().vps_supported !== false}>
                 <Button
                   tone="ghost"
                   size="sm"
@@ -888,15 +879,25 @@ export function NodesView(props: NodesViewProps) {
                 >
                   SSH 部署 VPS
                 </Button>
-              </div>
-            </Show>
+              </Show>
+              <Button
+                tone="primary"
+                size="sm"
+                icon={<ListPlusIcon size={ICON.xs} />}
+                onClick={() => app().openNodeModal('link')}
+              >
+                添加节点
+              </Button>
+            </div>
           </div>
 
           <Show
             when={manualLines().length > 0}
             fallback={
               <div class="empty-state">
-                暂无自建或手动导入的节点。点击右上角「添加节点」可粘贴分享链接、手动配置参数或部署 VPS。
+                {app().status().vps_supported !== false
+                  ? '暂无自建或手动导入的节点，点击上方「添加节点」可粘贴分享链接、手动配置参数或部署 VPS。'
+                  : '暂无自建或手动导入的节点，点击上方「添加节点」可粘贴分享链接或手动配置参数。'}
               </div>
             }
           >

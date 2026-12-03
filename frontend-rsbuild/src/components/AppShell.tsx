@@ -1,4 +1,5 @@
 import { For, Match, Show, Switch, createMemo, createSignal, onSettled } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import { ICON } from '../tokens'
 import { Button, LogoIcon, ToastStack } from './ui'
 import { ConfirmModal } from './ConfirmModal'
@@ -158,6 +159,48 @@ export function AppShell(props: { app: AppController }) {
       alertTone: () => (app().versionInfo().has_update ? 'emerald' : undefined),
     },
   ]
+
+  const renderGlobalBanners = (): JSX.Element => (
+    <>
+      <Show when={routingAlertCount() > 0 && app().activeNav() !== 'routing'}>
+        <div class="circuit-banner danger" role="alert">
+          <div class="circuit-banner-main">
+            <span class="status-dot crimson pulse" aria-hidden="true" />
+            <span>
+              有 {routingAlertCount()} 项设备、独立端口或规则所绑定的节点当前不可用，已自动阻断连接以防意外回退
+            </span>
+          </div>
+          <div class="circuit-banner-actions">
+            <Button
+              tone="secondary"
+              size="sm"
+              onClick={() => app().navigateToRouting(firstBlockedRoutingTab())}
+            >
+              查看分流隔离
+            </Button>
+            <Show when={!(app().activeNav() === 'nodes' && app().nodesTab() === 'sources')}>
+              <Button
+                tone="ghost"
+                size="sm"
+                onClick={() => app().navigateToNodes('sources')}
+              >
+                检查节点源
+              </Button>
+            </Show>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={app().status().warnings.length > 0}>
+        <div class="circuit-banner warning" role="status">
+          <div class="circuit-banner-main">
+            <span class="status-dot amber" aria-hidden="true" />
+            <span>{app().status().warnings.map((w) => w.message).join('；')}</span>
+          </div>
+        </div>
+      </Show>
+    </>
+  )
 
   return (
     <div class="app-layout">
@@ -378,61 +421,25 @@ export function AppShell(props: { app: AppController }) {
       {/* Main Single Workspace */}
       <main class="app-main">
         <div class="app-content">
-          <Show when={routingAlertCount() > 0 && app().activeNav() !== 'routing'}>
-            <div class="circuit-banner danger" role="alert">
-              <div class="circuit-banner-main">
-                <span class="status-dot crimson pulse" aria-hidden="true" />
-                <span>
-                  有 {routingAlertCount()} 项设备、独立端口或规则所绑定的节点当前不可用，已自动阻断连接以防意外回退
-                </span>
-              </div>
-              <div class="circuit-banner-actions">
-                <Button
-                  tone="secondary"
-                  size="sm"
-                  onClick={() => app().navigateToRouting(firstBlockedRoutingTab())}
-                >
-                  查看分流隔离
-                </Button>
-                <Show when={!(app().activeNav() === 'nodes' && app().nodesTab() === 'sources')}>
-                  <Button
-                    tone="ghost"
-                    size="sm"
-                    onClick={() => app().navigateToNodes('sources')}
-                  >
-                    检查节点源
-                  </Button>
-                </Show>
-              </div>
-            </div>
-          </Show>
-
-          <Show when={app().status().warnings.length > 0}>
-            <div class="circuit-banner warning" role="status">
-              <div class="circuit-banner-main">
-                <span class="status-dot amber" aria-hidden="true" />
-                <span>{app().status().warnings.map((w) => w.message).join('；')}</span>
-              </div>
-            </div>
-          </Show>
-
           <Switch>
             <Match when={app().activeNav() === 'nodes'}>
               <NodesView
                 app={app()}
+                banners={renderGlobalBanners()}
                 onInspectSub={setInspectingSub}
                 onOpenSchedule={() => setShowScheduleModal(true)}
               />
             </Match>
             <Match when={app().activeNav() === 'routing'}>
-              <RoutingView app={app()} />
+              <RoutingView app={app()} banners={renderGlobalBanners()} />
             </Match>
             <Match when={app().activeNav() === 'connections'}>
-              <ConnectionsView app={app()} />
+              <ConnectionsView app={app()} banners={renderGlobalBanners()} />
             </Match>
             <Match when={app().activeNav() === 'settings'}>
               <SettingsView
                 app={app()}
+                banners={renderGlobalBanners()}
                 onOpenSchedule={() => setShowScheduleModal(true)}
               />
             </Match>
