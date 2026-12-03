@@ -165,18 +165,52 @@ describe('Harbor Industrial Light Design System Contracts', () => {
     }
   })
 
-  it('keeps frameless desktop window chrome clear of main content and right-edge drawers', () => {
+  it('locks global sidebar/workspace grid alignment and keeps frameless desktop chrome clear of controls', () => {
     const shellCss = readFileSync(resolve(STYLES_DIR, 'shell.css'), 'utf8')
+    const viewsCss = readFileSync(resolve(STYLES_DIR, 'views.css'), 'utf8')
+
+    // 1. Structural grid tokens live on a strict 4px spatial rhythm
+    for (const key of [
+      '--shell-top-inset',
+      '--shell-bottom-inset',
+      '--shell-header-height',
+      '--shell-section-gap',
+      '--shell-card-x',
+    ]) {
+      const pxMatch = /^(\d+)px$/.exec(tokens[key] ?? '')
+      expect(pxMatch).not.toBeNull()
+      expect(Number.parseInt(pxMatch![1], 10) % 4).toBe(0)
+    }
+
+    // 2. Left sidebar and right workspace share the exact same top/bottom/header/gap tokens
+    expect(shellCss).toMatch(/\.app-sidebar\s*\{[\s\S]*?padding:\s*var\(--shell-top-inset\)\s+\d+px\s+var\(--shell-bottom-inset\);/m)
+    expect(shellCss).toMatch(/\.app-content\s*\{[\s\S]*?padding:\s*var\(--shell-top-inset\)/m)
+    expect(shellCss).toMatch(/\.sidebar-brand\s*\{[\s\S]*?height:\s*var\(--shell-header-height\);/m)
+    expect(shellCss).toMatch(/\.workspace-topbar\s*\{[\s\S]*?min-height:\s*var\(--shell-header-height\);/m)
+
+    // 3. Frameless desktop window chrome stays clear of topbar tabs, top-right controls & right-edge drawers
     const chromeHeightMatch = /\.desktop-window-chrome\s*\{[\s\S]*?height:\s*(\d+)px;/m.exec(shellCss)
     expect(chromeHeightMatch).not.toBeNull()
     const chromeHeight = Number.parseInt(chromeHeightMatch![1], 10)
 
-    const contentTopMatch = /html\[data-desktop-shell="frameless"\]\s+\.app-content\s*\{[\s\S]*?padding-top:\s*(\d+)px;/m.exec(shellCss)
-    expect(contentTopMatch).not.toBeNull()
-    expect(Number.parseInt(contentTopMatch![1], 10)).toBeGreaterThanOrEqual(chromeHeight)
+    const winBtnWidthMatch = /\.desktop-win-btn\s*\{[\s\S]*?width:\s*(\d+)px;/m.exec(shellCss)
+    expect(winBtnWidthMatch).not.toBeNull()
+    const winControlsWidth = Number.parseInt(winBtnWidthMatch![1], 10) * 3
+
+    expect(shellCss).toMatch(/\.desktop-drag-strip\s*\{[\s\S]*?height:\s*var\(--shell-top-inset\);/m)
+
+    const topbarRightMatch = /html\[data-desktop-shell="frameless"\]\s+\.workspace-topbar[\s\S]*?padding-right:\s*(\d+)px;/m.exec(shellCss)
+    expect(topbarRightMatch).not.toBeNull()
+    expect(Number.parseInt(topbarRightMatch![1], 10)).toBeGreaterThanOrEqual(winControlsWidth)
 
     const drawerTopMatch = /html\[data-desktop-shell="frameless"\]\s+\.modal-card\.drawer-panel\s*\{[\s\S]*?padding-top:\s*(\d+)px;/m.exec(shellCss)
     expect(drawerTopMatch).not.toBeNull()
     expect(Number.parseInt(drawerTopMatch![1], 10)).toBeGreaterThanOrEqual(chromeHeight + 12)
+
+    // 4. Connection table column headers and virtualized rows share the exact same CSS Grid track list
+    const headCols = /\.conn-table-head\s*\{[\s\S]*?grid-template-columns:\s*([^;]+);/m.exec(viewsCss)?.[1].trim()
+    const rowCols = /\.conn-row-main\s*\{[\s\S]*?grid-template-columns:\s*([^;]+);/m.exec(viewsCss)?.[1].trim()
+    expect(headCols).toBeTruthy()
+    expect(rowCols).toBe(headCols)
   })
 })

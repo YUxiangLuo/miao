@@ -37,10 +37,10 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
 
   return (
     <>
-      <header class="page-header" data-tauri-drag-region="true">
-        <div>
+      <header class="workspace-topbar" data-tauri-drag-region="true">
+        <div class="workspace-topbar-left">
           <h1 class="page-title">系统设置</h1>
-          <p class="page-subtitle">自动化刷新策略、AI 接入协议（MCP）、界面动效与版本更新</p>
+          <p class="workspace-topbar-sub">自动化刷新策略、AI 接入协议（MCP）、界面动效与版本更新</p>
         </div>
       </header>
 

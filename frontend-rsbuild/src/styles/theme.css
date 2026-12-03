@@ -85,6 +85,13 @@
   --radius-xl: 10px;
   --radius-2xl: 12px;
 
+  /* Global Structural Grid (4px spatial rhythm shared across sidebar, topbars & cards) */
+  --shell-top-inset: 16px;
+  --shell-bottom-inset: 16px;
+  --shell-header-height: 36px;
+  --shell-section-gap: 12px;
+  --shell-card-x: 16px;
+
   /* Elevation */
   --shadow-xs: 0 1px 2px rgba(28, 30, 33, 0.05);
   --shadow-sm: 0 1px 3px rgba(28, 30, 33, 0.08), 0 1px 2px rgba(28, 30, 33, 0.04);

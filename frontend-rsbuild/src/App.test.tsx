@@ -547,8 +547,10 @@ describe('Harbor Console integration', () => {
     expect(within(nodesHeader).queryByRole('button', { name: '添加节点' })).toBeNull()
     expect(within(subsRegion).getByRole('button', { name: '添加订阅' })).toBeInTheDocument()
     expect(within(manualRegion).getByRole('button', { name: '添加节点' })).toBeInTheDocument()
+    expect(subsRegion.querySelector('.grid-table-head.grid-subs')).toBeInTheDocument()
+    expect(manualRegion.querySelector('.grid-table-head.grid-manual-nodes')).toBeInTheDocument()
 
-    // 3. RoutingView: page header carries title + tabs only; each table owns its search, filter & CTA
+    // 3. RoutingView: page header carries title + tabs only; each table owns its search, filter, CTA & CSS Grid header
     const nav = screen.getByRole('navigation', { name: '主导航' })
     await user.click(within(nav).getByRole('button', { name: /分流隔离/ }))
     const routingHeader = (await screen.findByRole('heading', { name: '分流隔离' })).closest('header')!
@@ -557,6 +559,7 @@ describe('Harbor Console integration', () => {
     const portsRegion = screen.getByRole('region', { name: '独立代理端口列表' })
     expect(within(portsRegion).getByRole('searchbox', { name: '搜索独立端口' })).toBeInTheDocument()
     expect(within(portsRegion).getByRole('button', { name: '新建端口' })).toBeInTheDocument()
+    expect(portsRegion.querySelector('.grid-table-head.grid-ports')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /局域网设备/ }))
     const devicesRegion = screen.getByRole('region', { name: '局域网设备列表' })
@@ -564,6 +567,7 @@ describe('Harbor Console integration', () => {
     expect(within(devicesRegion).getByRole('searchbox', { name: '搜索局域网设备' })).toBeInTheDocument()
     expect(within(devicesRegion).getByRole('button', { name: '按出口策略筛选' })).toBeInTheDocument()
     expect(within(devicesRegion).getByRole('button', { name: '登记设备' })).toBeInTheDocument()
+    expect(devicesRegion.querySelector('.grid-table-head.grid-devices')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /自定义规则/ }))
     const rulesRegion = screen.getByRole('region', { name: '自定义规则列表' })
@@ -571,13 +575,18 @@ describe('Harbor Console integration', () => {
     expect(within(rulesRegion).getByRole('searchbox', { name: '搜索规则' })).toBeInTheDocument()
     expect(within(rulesRegion).getByRole('button', { name: '新建规则' })).toBeInTheDocument()
 
-    // 4. ConnectionsView: header stays empty on the right; telemetry, filters & connectivity check fuse into list card
+    // 4. ConnectionsView & SettingsView use the same single-row workspace-topbar rail
     await user.click(within(nav).getByRole('button', { name: /实时连接/ }))
     const connHeader = (await screen.findByRole('heading', { name: '实时连接' })).closest('header')!
+    expect(connHeader).toHaveClass('workspace-topbar')
     const connRegion = screen.getByRole('region', { name: '实时连接列表' })
     expect(within(connHeader).queryByRole('button', { name: '连接检查' })).toBeNull()
     expect(within(connRegion).getByRole('button', { name: '连接检查' })).toBeInTheDocument()
     expect(within(connRegion).getByRole('group', { name: '出口通道筛选' })).toBeInTheDocument()
     expect(within(connRegion).getByRole('searchbox', { name: '搜索实时连接' })).toBeInTheDocument()
+
+    await user.click(within(nav).getByRole('button', { name: /系统设置/ }))
+    const settingsHeader = (await screen.findByRole('heading', { name: '系统设置' })).closest('header')!
+    expect(settingsHeader).toHaveClass('workspace-topbar')
   })
 })

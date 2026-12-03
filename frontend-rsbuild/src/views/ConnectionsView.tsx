@@ -121,10 +121,10 @@ export function ConnectionsView(props: { app: AppController; banners?: JSX.Eleme
 
   return (
     <>
-      <header class="page-header" data-tauri-drag-region="true">
-        <div>
+      <header class="workspace-topbar" data-tauri-drag-region="true">
+        <div class="workspace-topbar-left">
           <h1 class="page-title">实时连接</h1>
-          <p class="page-subtitle">监控活动连接目标、命中规则与实时上下行速率</p>
+          <p class="workspace-topbar-sub">监控活动连接目标、命中规则与实时上下行速率</p>
         </div>
       </header>
 
@@ -238,6 +238,13 @@ export function ConnectionsView(props: { app: AppController; banners?: JSX.Eleme
                 </div>
               }
             >
+              <div class="conn-table-head" role="presentation">
+                <span aria-hidden="true" />
+                <span>目标主机与规则</span>
+                <span>命中出口</span>
+                <span class="grid-col-right">实时速率</span>
+                <span class="grid-col-right">累计流量</span>
+              </div>
               <VirtualConnections
                 connections={filteredConnections()}
                 filterKey={filterKey()}

@@ -15,7 +15,8 @@
   .nodes-workbench-body {
     flex: 1;
     min-height: 0;
-    padding: 14px 12px 16px 18px;
+    /* 16px left aligns with workbench header; 10px right + 6px stable scrollbar = 16px optical right rail */
+    padding: 14px 10px 16px var(--shell-card-x);
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
@@ -93,7 +94,7 @@
 }
 
 .nodes-progress-strip {
-  padding: 8px 16px 10px;
+  padding: 8px var(--shell-card-x) 10px;
   border-top: 1px solid var(--color-border-subtle);
   background-color: var(--color-surface-subtle);
   display: flex;
@@ -129,7 +130,7 @@
 }
 
 .inline-form-bar {
-  padding: 12px 18px;
+  padding: 12px var(--shell-card-x);
   background-color: var(--color-surface-subtle);
   border-bottom: 1px solid var(--color-border-subtle);
 }
@@ -170,11 +171,11 @@
   box-shadow: 0 0 0 2px var(--focus-ring-halo);
 }
 
-/* Precision Node Instrument Grid & Unified Card */
+/* Precision Node Instrument Grid & Unified Card (4px spatial grid: 12px card gutters & inner rails) */
 .node-matrix {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .node-card {
@@ -230,7 +231,7 @@
   border: none;
   border-radius: calc(var(--radius-lg) - 1px);
   background: transparent;
-  padding: 11px 12px 10px 13px;
+  padding: 11px 12px 10px 12px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -373,21 +374,21 @@
   flex-shrink: 0;
 }
 
-/* Inline Bottom-Right Independent Single-Node Probe Pill */
+/* Inline Bottom-Right Independent Single-Node Probe Pill (aligned to card's 12px right rail) */
 .node-card-probe {
   position: absolute;
-  right: 8px;
+  right: 12px;
   bottom: 8px;
   z-index: 2;
   height: 24px;
   min-width: 52px;
-  padding: 0 8px;
+  padding: 0 6px;
   border-radius: var(--radius-md);
   border: 1px solid transparent;
   background-color: transparent;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   gap: 5px;
   cursor: pointer;
   font-family: var(--font-mono);
@@ -405,6 +406,8 @@
 }
 
 .node-card-probe.untested {
+  justify-content: center;
+  padding: 0 8px;
   background-color: var(--color-surface-subtle);
   border-color: var(--color-border-subtle);
   color: var(--color-muted-foreground);
@@ -455,6 +458,8 @@
 }
 
 .node-card-probe.timeout {
+  justify-content: center;
+  padding: 0 8px;
   background-color: var(--color-destructive-soft);
   border-color: var(--color-destructive-border);
   color: var(--color-destructive);
@@ -489,6 +494,50 @@
 .latency-text.timeout {
   color: var(--color-destructive);
   font-weight: 500;
+}
+
+/* Strict CSS Grid Column Templates (Sources & Routing Tables) */
+.grid-subs {
+  grid-template-columns: minmax(0, 1fr) 128px;
+  gap: 16px;
+}
+
+.grid-manual-nodes {
+  grid-template-columns: minmax(0, 1fr) 84px 72px;
+  gap: 16px;
+}
+
+.grid-devices {
+  grid-template-columns: minmax(0, 1fr) 156px 214px 72px;
+  gap: 16px;
+}
+
+.grid-devices.no-actions {
+  grid-template-columns: minmax(0, 1fr) 156px 214px;
+}
+
+.grid-ports {
+  grid-template-columns: minmax(0, 1.15fr) minmax(160px, 0.85fr) 144px 72px;
+  gap: 16px;
+}
+
+.grid-ports.no-actions {
+  grid-template-columns: minmax(0, 1.15fr) minmax(160px, 0.85fr) 144px;
+}
+
+.grid-rules {
+  grid-template-columns: 44px 96px minmax(0, 1fr) minmax(140px, 214px) 36px;
+  gap: 12px;
+}
+
+.grid-rules > .mono-tag {
+  justify-self: start;
+}
+
+.grid-rule-value {
+  font-size: var(--text-table);
+  color: var(--color-foreground);
+  word-break: break-all;
 }
 
 /* 2. RoutingView — Preset Chips, Device Pickers & Proxy Endpoint Copy Pills */
@@ -572,11 +621,33 @@
   flex: 1;
 }
 
+.conn-table-head {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 184px 92px 92px;
+  align-items: center;
+  gap: 12px;
+  /* 8px conn-rows pad + 14px conn-row pad + 1px border = 23px left; +6px scrollbar = 29px right */
+  padding: 7px 29px 7px 23px;
+  background-color: var(--color-surface-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-subtle-foreground);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.conn-table-head .grid-col-right {
+  text-align: right;
+  justify-self: end;
+}
+
 .conn-rows {
   height: calc(100vh - 280px);
   min-height: 360px;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   position: relative;
   padding: 8px;
   border-bottom-left-radius: calc(var(--radius-xl) - 1px);
@@ -623,7 +694,8 @@
 
 .conn-row-main {
   width: 100%;
-  display: flex;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 184px 92px 92px;
   align-items: center;
   gap: 12px;
   min-width: 0;
@@ -671,8 +743,8 @@
 .connection-outbound-chip {
   background-color: var(--color-surface-hover);
   color: var(--color-muted-foreground);
-  flex-shrink: 0;
-  max-width: 210px;
+  justify-self: start;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
 }
@@ -713,8 +785,8 @@
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   color: var(--color-muted-foreground);
-  min-width: 86px;
-  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
 }
 
 .conn-row-total-label {
@@ -1192,6 +1264,14 @@
 }
 
 @media (max-width: 680px) {
+  .conn-table-head {
+    display: none;
+  }
+
+  .conn-row-main {
+    grid-template-columns: 28px minmax(0, 1fr) minmax(84px, 136px) 84px;
+  }
+
   .conn-row-total {
     display: none;
   }

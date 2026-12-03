@@ -814,6 +814,10 @@ export function NodesView(props: NodesViewProps) {
               </div>
             }
           >
+            <div class="grid-table-head grid-subs" role="presentation">
+              <span>订阅地址与状态</span>
+              <span class="grid-col-right">操作</span>
+            </div>
             <div class="hairline-list" role="list" aria-label="订阅源列表">
               <For each={app().subs()} keyed={(sub) => sub.url}>
                 {(sub) => {
@@ -827,7 +831,7 @@ export function NodesView(props: NodesViewProps) {
                           : 'amber'
                   )
                   return (
-                    <div class="hairline-row" role="listitem">
+                    <div class="hairline-row grid-row grid-subs" role="listitem">
                       <div class="row-main">
                         <div class="row-title sub-url-title">
                           <span class={['status-dot', dotTone()]} aria-hidden="true" />
@@ -837,7 +841,7 @@ export function NodesView(props: NodesViewProps) {
                           {formatSubStateText(sub())}
                         </div>
                       </div>
-                      <div class="row-end">
+                      <div class="grid-cell-actions mixed">
                         <Button
                           tone="secondary"
                           size="sm"
@@ -901,6 +905,11 @@ export function NodesView(props: NodesViewProps) {
               </div>
             }
           >
+            <div class="grid-table-head grid-manual-nodes" role="presentation">
+              <span>节点信息</span>
+              <span class="grid-col-right">延迟</span>
+              <span class="grid-col-right">操作</span>
+            </div>
             <div class="hairline-list">
               <For each={manualLines()} keyed={(row) => row.node.tag}>
                 {(row) => {
@@ -914,7 +923,7 @@ export function NodesView(props: NodesViewProps) {
                   }
 
                   return (
-                    <div class={['hairline-row', { 'danger-tint': !row().relayExists }]}>
+                    <div class={['hairline-row', 'grid-row', 'grid-manual-nodes', { 'danger-tint': !row().relayExists }]}>
                       <div class="row-main">
                         <div class="row-title">
                           <span
@@ -943,24 +952,26 @@ export function NodesView(props: NodesViewProps) {
                         </div>
                       </div>
 
-                      <div class="row-end">
-                        <span
-                          class={[
-                            'latency-text',
-                            'num',
-                            {
-                              fast: tone() === 'fast',
-                              medium: tone() === 'medium',
-                              slow: tone() === 'slow' || tone() === 'timeout',
-                            },
-                          ]}
-                        >
-                          {row().testing
-                            ? '测速中'
-                            : row().delay == null
-                              ? '—'
-                              : formatDelay(row().delay)}
-                        </span>
+                      <span
+                        class={[
+                          'grid-cell-num',
+                          'latency-text',
+                          'num',
+                          {
+                            fast: tone() === 'fast',
+                            medium: tone() === 'medium',
+                            slow: tone() === 'slow' || tone() === 'timeout',
+                          },
+                        ]}
+                      >
+                        {row().testing
+                          ? '测速中'
+                          : row().delay == null
+                            ? '—'
+                            : formatDelay(row().delay)}
+                      </span>
+
+                      <div class="grid-cell-actions">
                         <button
                           type="button"
                           class="icon-button"

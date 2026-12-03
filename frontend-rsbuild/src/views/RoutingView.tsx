@@ -653,13 +653,34 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
               </div>
             }
           >
+            <div
+              class={['grid-table-head', 'grid-devices', { 'no-actions': !app().terminalsSupported() }]}
+              role="presentation"
+            >
+              <span>设备</span>
+              <span class="grid-col-right">实时速率</span>
+              <span>出口策略</span>
+              <Show when={app().terminalsSupported()}>
+                <span class="grid-col-right">操作</span>
+              </Show>
+            </div>
             <div class="hairline-list">
               <For each={filteredDevices()} keyed={(row) => row.ip}>
                 {(row) => {
                   const assigning = () => app().pendingActions().has(`assignTerminal:${row().ip}`)
 
                   return (
-                    <div class={['hairline-row', { 'danger-tint': row().failClosed }]}>
+                    <div
+                      class={[
+                        'hairline-row',
+                        'grid-row',
+                        'grid-devices',
+                        {
+                          'no-actions': !app().terminalsSupported(),
+                          'danger-tint': row().failClosed,
+                        },
+                      ]}
+                    >
                       <div class="row-main">
                         <div class="row-title">
                           <span class={['status-dot', deviceDotTone(row())]} aria-hidden="true" />
@@ -681,28 +702,28 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                         </div>
                       </div>
 
-                      <div class="row-end">
-                        <span class="row-meta num" style={{ 'white-space': 'nowrap' }}>
-                          ↓ {formatSpeed(row().downloadSpeed)} / ↑ {formatSpeed(row().uploadSpeed)}
-                        </span>
+                      <span class="grid-cell-num num">
+                        ↓ {formatSpeed(row().downloadSpeed)} / ↑ {formatSpeed(row().uploadSpeed)}
+                      </span>
 
-                        <div class="endpoint-picker-wrap">
-                          <SelectPopover
-                            ariaLabel={`设置 ${row().displayName} (${row().ip}) 出口策略`}
-                            value={encodeSeatSelectValue(row().mode, row().target)}
-                            options={buildRowRouteOptions(row())}
-                            disabled={!app().terminalsSupported() || assigning()}
-                            onChange={(val) => {
-                              void applySeatStrategy(row().ip, val)
-                            }}
-                            searchPlaceholder="搜索节点…"
-                            align="right"
-                            size="sm"
-                            fullWidth
-                          />
-                        </div>
+                      <div class="endpoint-picker-wrap">
+                        <SelectPopover
+                          ariaLabel={`设置 ${row().displayName} (${row().ip}) 出口策略`}
+                          value={encodeSeatSelectValue(row().mode, row().target)}
+                          options={buildRowRouteOptions(row())}
+                          disabled={!app().terminalsSupported() || assigning()}
+                          onChange={(val) => {
+                            void applySeatStrategy(row().ip, val)
+                          }}
+                          searchPlaceholder="搜索节点…"
+                          align="right"
+                          size="sm"
+                          fullWidth
+                        />
+                      </div>
 
-                        <Show when={app().terminalsSupported()}>
+                      <Show when={app().terminalsSupported()}>
+                        <div class="grid-cell-actions">
                           <button
                             type="button"
                             class="icon-button"
@@ -713,7 +734,7 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                             <EditIcon size={ICON.sm} />
                           </button>
 
-                          <Show when={row().hasSavedProfile}>
+                          <Show when={row().hasSavedProfile} fallback={<span aria-hidden="true" />}>
                             <button
                               type="button"
                               class="icon-button danger"
@@ -724,8 +745,8 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                               <Trash2Icon size={ICON.sm} />
                             </button>
                           </Show>
-                        </Show>
-                      </div>
+                        </div>
+                      </Show>
                     </div>
                   )
                 }}
@@ -789,6 +810,17 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
               </div>
             }
           >
+            <div
+              class={['grid-table-head', 'grid-ports', { 'no-actions': !app().accessPortsSupported() }]}
+              role="presentation"
+            >
+              <span>监听入口</span>
+              <span>绑定出口</span>
+              <span class="grid-col-right">实时流量</span>
+              <Show when={app().accessPortsSupported()}>
+                <span class="grid-col-right">操作</span>
+              </Show>
+            </div>
             <div class="hairline-list">
               <For each={filteredPorts()} keyed={(row) => row.id}>
                 {(row) => {
@@ -800,7 +832,17 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                   const cleanedOutbound = () => cleanNodeDisplay(row().outbound)
 
                   return (
-                    <div class={['hairline-row', { 'danger-tint': row().blocked }]}>
+                    <div
+                      class={[
+                        'hairline-row',
+                        'grid-row',
+                        'grid-ports',
+                        {
+                          'no-actions': !app().accessPortsSupported(),
+                          'danger-tint': row().blocked,
+                        },
+                      ]}
+                    >
                       <div class="row-main">
                         <div class="row-title">
                           <span>{row().name}</span>
@@ -825,7 +867,7 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                         </div>
                       </div>
 
-                      <div class="row-end">
+                      <div class="grid-cell">
                         <Show
                           when={!row().blocked}
                           fallback={
@@ -849,12 +891,14 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                             </span>
                           </span>
                         </Show>
+                      </div>
 
-                        <span class="row-meta num" style={{ 'white-space': 'nowrap' }}>
-                          ↓ {formatSpeed(row().downloadSpeed)} · {row().connectionCount} 连接
-                        </span>
+                      <span class="grid-cell-num num">
+                        ↓ {formatSpeed(row().downloadSpeed)} · {row().connectionCount} 连接
+                      </span>
 
-                        <Show when={app().accessPortsSupported()}>
+                      <Show when={app().accessPortsSupported()}>
+                        <div class="grid-cell-actions">
                           <button
                             type="button"
                             class="icon-button"
@@ -874,8 +918,8 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                           >
                             <Trash2Icon size={ICON.sm} />
                           </button>
-                        </Show>
-                      </div>
+                        </div>
+                      </Show>
                     </div>
                   )
                 }}
@@ -944,29 +988,31 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
               </div>
             }
           >
+            <div class="grid-table-head grid-rules" role="presentation">
+              <span>序号</span>
+              <span>类型</span>
+              <span>匹配条件</span>
+              <span>目标出口</span>
+              <span class="grid-col-right">操作</span>
+            </div>
             <div class="hairline-list">
               <For each={visibleRules()} keyed={(rule) => `${rule.index}:${rule.raw}`}>
                 {(rule) => {
                   const targetState = () => describeRuleTarget(rule())
                   return (
-                    <div class={['hairline-row', { 'danger-tint': Boolean(rule().skipped) }]}>
-                      <div class="row-main">
-                        <div class="row-title">
-                          <span class="mono-tag num">#{rule().index + 1}</span>
-                          <span class="mono-tag">
-                            {rule().field ? ruleFieldLabel(rule().field!) : 'JSON'}
-                          </span>
-                          <span class="mono" style={{ 'word-break': 'break-all' }}>
-                            {rule().value || rule().raw}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div class="row-end">
-                        <span class={['status-inline', { danger: Boolean(rule().skipped) }]}>
-                          <span class={['status-dot', targetState().tone]} />
-                          <span>{targetState().text}</span>
-                        </span>
+                    <div class={['hairline-row', 'grid-row', 'grid-rules', { 'danger-tint': Boolean(rule().skipped) }]}>
+                      <span class="mono-tag num">#{rule().index + 1}</span>
+                      <span class="mono-tag">
+                        {rule().field ? ruleFieldLabel(rule().field!) : 'JSON'}
+                      </span>
+                      <span class="grid-cell grid-rule-value mono">
+                        {rule().value || rule().raw}
+                      </span>
+                      <span class={['grid-cell', 'status-inline', { danger: Boolean(rule().skipped) }]}>
+                        <span class={['status-dot', targetState().tone]} />
+                        <span>{targetState().text}</span>
+                      </span>
+                      <div class="grid-cell-actions single">
                         <button
                           type="button"
                           class="icon-button danger"
