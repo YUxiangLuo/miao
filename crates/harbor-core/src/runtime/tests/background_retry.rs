@@ -98,8 +98,21 @@ async fn local_recovery_keeps_retrying(initial_failure: bool) {
     .await
     .unwrap();
     let recovered_at = calls.load(Ordering::Relaxed);
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-    let later_calls = calls.load(Ordering::Relaxed);
+    // Once the data plane is ready, fast startup retries (20/40/80/80 ms) may
+    // already have transitioned into SUBS_SLOW_RETRY_INTERVAL (500 ms in tests)
+    // before `recovered_at` is sampled. Wait past the slow-retry interval so CI
+    // scheduling jitter cannot report a false timeout.
+    let later_calls = tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        loop {
+            let current = calls.load(Ordering::Relaxed);
+            if current > recovered_at || task.is_finished() {
+                break current;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| calls.load(Ordering::Relaxed));
     let recovery_ended = task.is_finished();
     state.lifecycle.shutdown();
     state.next_sub_refresh();
