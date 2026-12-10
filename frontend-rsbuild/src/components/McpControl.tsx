@@ -85,23 +85,27 @@ Harbor 是基于 sing-box 的透明代理，MCP 提供状态查询、节点测�
   return (
     <>
       <div class="mcp-control" aria-label="MCP 控制">
-        <span class="mcp-control-label" title="Model Context Protocol">MCP</span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={props.enabled ? 'true' : 'false'}
-          aria-label="MCP 端点开关"
-          title={props.enabled ? `MCP 端点已开启：${url}` : '开启 MCP 端点（AI agent 可通过它操作面板）'}
-          class={['toggle-switch', { on: props.enabled }]}
-          disabled={props.pending}
-          aria-busy={props.pending ? 'true' : undefined}
-          onClick={() => props.onToggle(!props.enabled)}
-        >
-          <span class="toggle-switch-track">
-            <span class="toggle-switch-thumb" />
+        <div class="mcp-control-status">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={props.enabled ? 'true' : 'false'}
+            aria-label="MCP 端点开关"
+            title={props.enabled ? `MCP 端点已开启：${url}` : '开启 MCP 端点（AI agent 可通过它操作面板）'}
+            class={['toggle-switch', { on: props.enabled }]}
+            disabled={props.pending}
+            aria-busy={props.pending ? 'true' : undefined}
+            onClick={() => props.onToggle(!props.enabled)}
+          >
+            <span class="toggle-switch-track">
+              <span class="toggle-switch-thumb" />
+            </span>
+          </button>
+          <span class={['badge', props.enabled ? 'emerald' : 'slate']}>
+            {props.enabled ? '已开启' : '未开启'}
           </span>
-        </button>
-        <span class="mcp-control-divider" />
+          <code class="mcp-endpoint-code" title={url}>{url}</code>
+        </div>
         <div class="mcp-agent-buttons">
           <For each={AGENTS}>
             {(agent) => {
@@ -115,20 +119,21 @@ Harbor 是基于 sing-box 的透明代理，MCP 提供状态查询、节点测�
                   aria-label={`复制 ${agent.label} MCP 添加命令`}
                 >
                   <AgentIcon agent={agent.id} />
+                  <span>{agent.label}</span>
                 </button>
               )
             }}
           </For>
+          <button
+            type="button"
+            class="mcp-agent-button"
+            title="复制简短 Markdown，粘贴到 AGENTS.md"
+            aria-label="复制 AGENTS.md 说明"
+            onClick={() => { void copyText(agentInstructions, 'AGENTS.md 说明') }}
+          >
+            <span>AGENTS.md</span>
+          </button>
         </div>
-        <Button
-          tone="ghost"
-          size="sm"
-          title="复制简短 Markdown，粘贴到 AGENTS.md"
-          aria-label="复制 AGENTS.md 说明"
-          onClick={() => { void copyText(agentInstructions, 'AGENTS.md 说明') }}
-        >
-          AGENTS.md
-        </Button>
       </div>
       <Show when={manualCopy()}>
         {(copy) => (

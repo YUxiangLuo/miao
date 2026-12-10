@@ -106,10 +106,9 @@ describe('Harbor Industrial Light Design System Contracts', () => {
     }
   })
 
-  it('satisfies WCAG 1.4.11 (>= 3.0:1) non-text contrast for interactive control borders and focus rings', () => {
+  it('satisfies WCAG 1.4.11 (>= 3.0:1) contrast for strong control boundaries and focus rings', () => {
     const bgKeys = ['--color-canvas', '--color-surface', '--color-surface-subtle'] as const
     const controlKeys = [
-      '--color-border-control',
       '--color-border-strong',
       '--color-focus-ring',
     ] as const

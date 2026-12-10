@@ -4,6 +4,7 @@ import { ICON } from '../tokens'
 import { usePresence } from '../motion'
 import { Button } from '../components/ui'
 import { SelectPopover, cleanNodeDisplay, type SelectOption } from '../components/SelectPopover'
+import { compactProtocolLabel } from './NodesView'
 import { useDialog } from '../hooks/useDialog'
 import { formatDelay, formatSpeed } from '../utils'
 import { buildTerminalRows, isSingleSeatRule, type TerminalRow } from '../domain/terminals'
@@ -50,27 +51,37 @@ function deviceDotTone(row: TerminalRow): 'emerald' | 'cobalt' | 'amber' | 'crim
   return 'cobalt'
 }
 
+function ruleFieldTone(field: string | undefined): 'indigo' | 'sky' | 'violet' | 'teal' | undefined {
+  if (!field) return undefined
+  if (field.includes('domain')) return 'indigo'
+  if (field.includes('ip_cidr')) return 'sky'
+  if (field.includes('process') || field.includes('package')) return 'violet'
+  if (field.includes('port') || field === 'protocol') return 'teal'
+  return undefined
+}
+
 function describeRuleTarget(rule: RuleInfo): {
-  tone: 'emerald' | 'cobalt' | 'crimson' | 'muted'
+  tone: 'emerald' | 'cobalt' | 'crimson' | 'indigo' | 'slate'
+  dotTone: 'emerald' | 'cobalt' | 'crimson' | 'muted'
   text: string
 } {
   if (rule.skipped) {
     const rawTarget = rule.target ? cleanNodeDisplay(rule.target).name : '未知节点'
-    return { tone: 'crimson', text: `${rawTarget} · 节点不可用（已阻断）` }
+    return { tone: 'crimson', dotTone: 'crimson', text: `${rawTarget} · 节点不可用（已阻断）` }
   }
   if (!rule.target) {
-    return { tone: 'muted', text: '自定义动作' }
+    return { tone: 'slate', dotTone: 'muted', text: '自定义动作' }
   }
   if (rule.target === 'direct') {
-    return { tone: 'emerald', text: '直连' }
+    return { tone: 'emerald', dotTone: 'emerald', text: '直连' }
   }
   if (rule.target === 'reject') {
-    return { tone: 'crimson', text: '拦截' }
+    return { tone: 'crimson', dotTone: 'crimson', text: '拦截' }
   }
   if (rule.target === 'proxy') {
-    return { tone: 'cobalt', text: '默认代理' }
+    return { tone: 'cobalt', dotTone: 'cobalt', text: '默认代理' }
   }
-  return { tone: 'emerald', text: cleanNodeDisplay(rule.target).name }
+  return { tone: 'indigo', dotTone: 'emerald', text: cleanNodeDisplay(rule.target).name }
 }
 
 export function RoutingView(props: { app: AppController; banners?: JSX.Element }): JSX.Element {
@@ -244,11 +255,12 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
 
     for (const node of manualNodes()) {
       const delay = delays[node.tag]
+      const proto = compactProtocolLabel(node.node_type) || node.node_type.toUpperCase()
       base.push({
         value: `dedicated:${node.tag}`,
         label: node.tag,
         group: '手动节点',
-        badge: delay !== undefined ? formatDelay(delay) : node.node_type.toUpperCase(),
+        badge: delay !== undefined ? formatDelay(delay) : proto,
         tone: 'emerald',
       })
     }
@@ -607,428 +619,504 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
 
       {/* Tab 1: LAN Devices */}
       <Show when={activeTab() === 'devices'}>
-        <section class="surface-box" aria-label="局域网设备列表">
-          <div class="surface-toolbar">
-            <div class="workbench-group">
-              <div class="studio-search">
-                <SearchIcon size={ICON.sm} />
-                <input
-                  type="search"
-                  aria-label="搜索局域网设备"
-                  placeholder="搜索名称、标签、IP 或 MAC…"
-                  value={query()}
-                  onInput={(e) => setQuery(e.currentTarget.value)}
+        <section class="surface-box workspace-workbench" aria-label="局域网设备列表">
+          <div class="workbench-head">
+            <div class="surface-toolbar">
+              <div class="workbench-group">
+                <div class="studio-search">
+                  <SearchIcon size={ICON.sm} />
+                  <input
+                    type="search"
+                    aria-label="搜索局域网设备"
+                    placeholder="搜索名称、标签、IP 或 MAC…"
+                    value={query()}
+                    onInput={(e) => setQuery(e.currentTarget.value)}
+                  />
+                </div>
+
+                <SelectPopover
+                  ariaLabel="按出口策略筛选"
+                  size="sm"
+                  align="left"
+                  value={deviceFilter()}
+                  options={DEVICE_FILTER_OPTIONS}
+                  searchableThreshold={10}
+                  onChange={(val) => setDeviceFilter(val as DeviceFilter)}
                 />
               </div>
 
-              <SelectPopover
-                ariaLabel="按出口策略筛选"
-                size="sm"
-                align="left"
-                value={deviceFilter()}
-                options={DEVICE_FILTER_OPTIONS}
-                searchableThreshold={10}
-                onChange={(val) => setDeviceFilter(val as DeviceFilter)}
-              />
+              <Show when={app().terminalsSupported()}>
+                <div class="surface-actions">
+                  <Button
+                    tone="primary"
+                    size="sm"
+                    icon={<PlusIcon size={ICON.xs} />}
+                    onClick={openCreateDeviceDialog}
+                  >
+                    登记设备
+                  </Button>
+                </div>
+              </Show>
             </div>
 
-            <Show when={app().terminalsSupported()}>
-              <div class="surface-actions">
-                <Button
-                  tone="primary"
-                  size="sm"
-                  icon={<PlusIcon size={ICON.xs} />}
-                  onClick={openCreateDeviceDialog}
-                >
-                  登记设备
-                </Button>
+            <Show when={filteredDevices().length > 0}>
+              <div
+                class={['grid-table-head', 'grid-devices', { 'no-actions': !app().terminalsSupported() }]}
+                role="presentation"
+              >
+                <span>设备</span>
+                <span class="grid-col-right">实时速率</span>
+                <span>出口策略</span>
+                <Show when={app().terminalsSupported()}>
+                  <span class="grid-col-right">操作</span>
+                </Show>
               </div>
             </Show>
           </div>
-          <Show
-            when={filteredDevices().length > 0}
-            fallback={
-              <div class="empty-state">
-                暂无匹配的局域网设备。当设备通过网关产生流量、存在 DHCP 租约或手动登记固定 IP 后将显示在此处。
-              </div>
-            }
-          >
-            <div
-              class={['grid-table-head', 'grid-devices', { 'no-actions': !app().terminalsSupported() }]}
-              role="presentation"
+
+          <div class="workbench-scroll-body">
+            <Show
+              when={filteredDevices().length > 0}
+              fallback={
+                <div class="empty-state">
+                  暂无匹配的局域网设备。当设备通过网关产生流量、存在 DHCP 租约或手动登记固定 IP 后将显示在此处。
+                </div>
+              }
             >
-              <span>设备</span>
-              <span class="grid-col-right">实时速率</span>
-              <span>出口策略</span>
-              <Show when={app().terminalsSupported()}>
-                <span class="grid-col-right">操作</span>
-              </Show>
-            </div>
-            <div class="hairline-list">
-              <For each={filteredDevices()} keyed={(row) => row.ip}>
-                {(row) => {
-                  const assigning = () => app().pendingActions().has(`assignTerminal:${row().ip}`)
+              <div class="hairline-list">
+                <For each={filteredDevices()} keyed={(row) => row.ip}>
+                  {(row) => {
+                    const assigning = () => app().pendingActions().has(`assignTerminal:${row().ip}`)
+                    const hasTraffic = () => row().downloadSpeed > 0 || row().uploadSpeed > 0
 
-                  return (
-                    <div
-                      class={[
-                        'hairline-row',
-                        'grid-row',
-                        'grid-devices',
-                        {
-                          'no-actions': !app().terminalsSupported(),
-                          'danger-tint': row().failClosed,
-                        },
-                      ]}
-                    >
-                      <div class="row-main">
-                        <div class="row-title">
-                          <span class={['status-dot', deviceDotTone(row())]} aria-hidden="true" />
-                          <span>{row().displayName}</span>
-                          <Show when={row().department}>
-                            {(dept) => <span class="mono-tag">{dept()}</span>}
-                          </Show>
+                    return (
+                      <div
+                        class={[
+                          'hairline-row',
+                          'grid-row',
+                          'grid-devices',
+                          {
+                            'no-actions': !app().terminalsSupported(),
+                            'danger-tint': row().failClosed,
+                          },
+                        ]}
+                      >
+                        <div class="row-main">
+                          <div class="row-title">
+                            <span class={['status-dot', deviceDotTone(row())]} aria-hidden="true" />
+                            <span>{row().displayName}</span>
+                            <Show when={row().department}>
+                              {(dept) => <span class="mono-tag indigo">{dept()}</span>}
+                            </Show>
+                          </div>
+
+                          <div class="row-sub mono">
+                            {[
+                              row().displayName !== row().ip ? row().ip : null,
+                              row().dhcpHostname && row().dhcpHostname !== row().displayName ? row().dhcpHostname : null,
+                              row().mac || null,
+                              row().note || null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || '局域网客户端'}
+                          </div>
                         </div>
 
-                        <div class="row-sub mono">
-                          {[
-                            row().displayName !== row().ip ? row().ip : null,
-                            row().dhcpHostname && row().dhcpHostname !== row().displayName ? row().dhcpHostname : null,
-                            row().mac || null,
-                            row().note || null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ') || '局域网客户端'}
+                        <span class={['grid-cell-num', 'device-speed-cell', 'num', { active: hasTraffic() }]}>
+                          <span>
+                            <span class="speed-down">↓</span> {formatSpeed(row().downloadSpeed)}
+                          </span>
+                          <span>
+                            <span class="speed-up">↑</span> {formatSpeed(row().uploadSpeed)}
+                          </span>
+                        </span>
+
+                        <div class="endpoint-picker-wrap">
+                          <SelectPopover
+                            ariaLabel={`设置 ${row().displayName} (${row().ip}) 出口策略`}
+                            value={encodeSeatSelectValue(row().mode, row().target)}
+                            options={buildRowRouteOptions(row())}
+                            disabled={!app().terminalsSupported() || assigning()}
+                            onChange={(val) => {
+                              void applySeatStrategy(row().ip, val)
+                            }}
+                            searchPlaceholder="搜索节点…"
+                            align="right"
+                            size="sm"
+                            fullWidth
+                            tintedTrigger
+                          />
                         </div>
-                      </div>
 
-                      <span class="grid-cell-num num">
-                        ↓ {formatSpeed(row().downloadSpeed)} / ↑ {formatSpeed(row().uploadSpeed)}
-                      </span>
-
-                      <div class="endpoint-picker-wrap">
-                        <SelectPopover
-                          ariaLabel={`设置 ${row().displayName} (${row().ip}) 出口策略`}
-                          value={encodeSeatSelectValue(row().mode, row().target)}
-                          options={buildRowRouteOptions(row())}
-                          disabled={!app().terminalsSupported() || assigning()}
-                          onChange={(val) => {
-                            void applySeatStrategy(row().ip, val)
-                          }}
-                          searchPlaceholder="搜索节点…"
-                          align="right"
-                          size="sm"
-                          fullWidth
-                        />
-                      </div>
-
-                      <Show when={app().terminalsSupported()}>
-                        <div class="grid-cell-actions">
-                          <button
-                            type="button"
-                            class="icon-button"
-                            title="编辑设备备注"
-                            aria-label={`编辑设备 ${row().ip} 备注`}
-                            onClick={() => openEditDeviceDialog(row())}
-                          >
-                            <EditIcon size={ICON.sm} />
-                          </button>
-
-                          <Show when={row().hasSavedProfile} fallback={<span aria-hidden="true" />}>
+                        <Show when={app().terminalsSupported()}>
+                          <div class="grid-cell-actions">
                             <button
                               type="button"
-                              class="icon-button danger"
-                              title="清除已保存备注"
-                              aria-label={`清除设备 ${row().ip} 备注`}
-                              onClick={() => { void app().handleDeleteTerminal(row().ip) }}
+                              class="icon-button"
+                              title="编辑设备备注"
+                              aria-label={`编辑设备 ${row().ip} 备注`}
+                              onClick={() => openEditDeviceDialog(row())}
                             >
-                              <Trash2Icon size={ICON.sm} />
+                              <EditIcon size={ICON.sm} />
                             </button>
-                          </Show>
-                        </div>
-                      </Show>
-                    </div>
-                  )
-                }}
-              </For>
-            </div>
-          </Show>
+
+                            <Show when={row().hasSavedProfile} fallback={<span aria-hidden="true" />}>
+                              <button
+                                type="button"
+                                class="icon-button danger"
+                                title="清除已保存备注"
+                                aria-label={`清除设备 ${row().ip} 备注`}
+                                onClick={() => { void app().handleDeleteTerminal(row().ip) }}
+                              >
+                                <Trash2Icon size={ICON.sm} />
+                              </button>
+                            </Show>
+                          </div>
+                        </Show>
+                      </div>
+                    )
+                  }}
+                </For>
+              </div>
+            </Show>
+          </div>
         </section>
       </Show>
 
       {/* Tab 2: Independent Local Proxy Ports */}
       <Show when={activeTab() === 'ports'}>
-        <section class="surface-box" aria-label="独立代理端口列表">
-          <div class="surface-toolbar">
-            <div class="workbench-group">
-              <div class="studio-search">
-                <SearchIcon size={ICON.sm} />
-                <input
-                  type="search"
-                  aria-label="搜索独立端口"
-                  placeholder="搜索端口名称、端口号或节点…"
-                  value={query()}
-                  onInput={(e) => setQuery(e.currentTarget.value)}
-                />
+        <section class="surface-box workspace-workbench" aria-label="独立代理端口列表">
+          <div class="workbench-head">
+            <div class="surface-toolbar">
+              <div class="workbench-group">
+                <div class="studio-search">
+                  <SearchIcon size={ICON.sm} />
+                  <input
+                    type="search"
+                    aria-label="搜索独立端口"
+                    placeholder="搜索端口名称、端口号或节点…"
+                    value={query()}
+                    onInput={(e) => setQuery(e.currentTarget.value)}
+                  />
+                </div>
               </div>
-            </div>
 
-            <Show when={app().accessPortsSupported()}>
-              <div class="surface-actions">
-                <Button
-                  tone="primary"
-                  size="sm"
-                  icon={<PlusIcon size={ICON.xs} />}
-                  onClick={openCreatePortDialog}
-                >
-                  新建端口
-                </Button>
-              </div>
-            </Show>
-          </div>
-
-          <div class="surface-note">
-            <span>
-              每个独立端口同时监听 HTTP 与 SOCKS5，可将不同浏览器或业务客户端固定绑定到指定出口（节点离线自动熔断）。
-            </span>
-            <Show when={manualNodes().length === 0}>
-              <Button
-                tone="secondary"
-                size="sm"
-                onClick={() => app().openNodeModal('socks')}
-              >
-                添加 SOCKS5 节点
-              </Button>
-            </Show>
-          </div>
-
-          <Show
-            when={filteredPorts().length > 0}
-            fallback={
-              <div class="empty-state">
-                暂未创建独立代理端口，点击上方「新建端口」即可开放本地 HTTP / SOCKS5 监听入口。
-              </div>
-            }
-          >
-            <div
-              class={['grid-table-head', 'grid-ports', { 'no-actions': !app().accessPortsSupported() }]}
-              role="presentation"
-            >
-              <span>监听入口</span>
-              <span>绑定出口</span>
-              <span class="grid-col-right">实时流量</span>
               <Show when={app().accessPortsSupported()}>
-                <span class="grid-col-right">操作</span>
+                <div class="surface-actions">
+                  <Button
+                    tone="primary"
+                    size="sm"
+                    icon={<PlusIcon size={ICON.xs} />}
+                    onClick={openCreatePortDialog}
+                  >
+                    新建端口
+                  </Button>
+                </div>
               </Show>
             </div>
-            <div class="hairline-list">
-              <For each={filteredPorts()} keyed={(row) => row.id}>
-                {(row) => {
-                  const proxyCopyValue = () => (
-                    row().has_auth && row().username && row().password
-                      ? `${row().username}:${row().password}@${row().listenEndpoint}`
-                      : row().listenEndpoint
-                  )
-                  const cleanedOutbound = () => cleanNodeDisplay(row().outbound)
 
-                  return (
-                    <div
-                      class={[
-                        'hairline-row',
-                        'grid-row',
-                        'grid-ports',
-                        {
-                          'no-actions': !app().accessPortsSupported(),
-                          'danger-tint': row().blocked,
-                        },
-                      ]}
-                    >
-                      <div class="row-main">
-                        <div class="row-title">
-                          <span>{row().name}</span>
-                          <button
-                            type="button"
-                            class="endpoint-code-pill mono"
-                            title="点击复制代理地址"
-                            aria-label={`复制 ${row().name} 代理地址 ${row().listenEndpoint}`}
-                            onClick={() => { void copyText(proxyCopyValue(), '代理地址') }}
-                          >
-                            <span>{row().listenEndpoint}</span>
-                            <CopyIcon size={12} />
-                          </button>
-                          <Show when={row().has_auth}>
-                            <span class="mono-tag">账号认证</span>
-                          </Show>
-                        </div>
+            <Show when={filteredPorts().length > 0}>
+              <div
+                class={['grid-table-head', 'grid-ports', { 'no-actions': !app().accessPortsSupported() }]}
+                role="presentation"
+              >
+                <span>监听入口</span>
+                <span>绑定出口</span>
+                <span class="grid-col-right">实时流量</span>
+                <Show when={app().accessPortsSupported()}>
+                  <span class="grid-col-right">操作</span>
+                </Show>
+              </div>
+            </Show>
+          </div>
 
-                        <div class="row-sub">
-                          HTTP / SOCKS5 混合监听
-                          {row().detourRelay ? ` · 前置跳板: ${cleanNodeDisplay(row().detourRelay!).name}` : ''}
-                        </div>
+          <div class="workbench-scroll-body">
+            <Show
+              when={filteredPorts().length > 0}
+              fallback={
+                <div class="empty-state">
+                  <Show
+                    when={accessPortRows().length === 0}
+                    fallback={<span>没有匹配当前筛选条件的独立代理端口。</span>}
+                  >
+                    <div class="empty-state-hero">
+                      <div class="empty-state-icon" aria-hidden="true">
+                        <NetworkIcon size={22} />
                       </div>
-
-                      <div class="grid-cell">
-                        <Show
-                          when={!row().blocked}
-                          fallback={
-                            <span class="status-inline danger">
-                              <span class="status-dot crimson" aria-hidden="true" />
-                              <span>节点不可用 · 已阻断 ({cleanedOutbound().name})</span>
-                            </span>
-                          }
-                        >
-                          <span class="status-inline">
-                            <span class="status-dot emerald" aria-hidden="true" />
-                            <Show when={cleanedOutbound().code}>
-                              {(code) => <span class="mono-tag">{code()}</span>}
-                            </Show>
-                            <span>
-                              {row().outbound === 'proxy'
-                                ? '默认代理'
-                                : row().outbound === 'direct'
-                                  ? '本地直连'
-                                  : cleanedOutbound().name}
-                            </span>
-                          </span>
-                        </Show>
+                      <h2 class="empty-state-title">尚未创建独立代理端口</h2>
+                      <p class="empty-state-desc">
+                        每个独立端口同时监听 HTTP 与 SOCKS5，可将不同浏览器窗口、开发工具或业务客户端严格隔离到各自固定出口。
+                      </p>
+                      <div class="empty-state-pills">
+                        <span class="badge cobalt">HTTP + SOCKS5 双协议</span>
+                        <span class="badge emerald">静态 IP 严格隔离</span>
+                        <span class="badge amber">节点离线自动熔断</span>
                       </div>
-
-                      <span class="grid-cell-num num">
-                        ↓ {formatSpeed(row().downloadSpeed)} · {row().connectionCount} 连接
-                      </span>
-
                       <Show when={app().accessPortsSupported()}>
-                        <div class="grid-cell-actions">
-                          <button
-                            type="button"
-                            class="icon-button"
-                            title="编辑独立端口"
-                            aria-label={`编辑独立端口 ${row().name}`}
-                            onClick={() => openEditPortDialog(row())}
+                        <div class="empty-state-actions">
+                          <Button
+                            tone="primary"
+                            size="sm"
+                            icon={<PlusIcon size={ICON.xs} />}
+                            onClick={openCreatePortDialog}
                           >
-                            <EditIcon size={ICON.sm} />
-                          </button>
-
-                          <button
-                            type="button"
-                            class="icon-button danger"
-                            title="删除独立端口"
-                            aria-label={`删除独立端口 ${row().name}`}
-                            onClick={() => app().handleOpenDeleteAccessPortConfirm(row())}
-                          >
-                            <Trash2Icon size={ICON.sm} />
-                          </button>
+                            创建首个独立端口
+                          </Button>
+                          <Show when={manualNodes().length === 0}>
+                            <Button
+                              tone="secondary"
+                              size="sm"
+                              onClick={() => app().openNodeModal('socks')}
+                            >
+                              添加 SOCKS5 节点
+                            </Button>
+                          </Show>
                         </div>
                       </Show>
                     </div>
-                  )
-                }}
-              </For>
-            </div>
-          </Show>
+                  </Show>
+                </div>
+              }
+            >
+              <div class="hairline-list">
+                <For each={filteredPorts()} keyed={(row) => row.id}>
+                  {(row) => {
+                    const proxyCopyValue = () => (
+                      row().has_auth && row().username && row().password
+                        ? `${row().username}:${row().password}@${row().listenEndpoint}`
+                        : row().listenEndpoint
+                    )
+                    const cleanedOutbound = () => cleanNodeDisplay(row().outbound)
+
+                    return (
+                      <div
+                        class={[
+                          'hairline-row',
+                          'grid-row',
+                          'grid-ports',
+                          {
+                            'no-actions': !app().accessPortsSupported(),
+                            'danger-tint': row().blocked,
+                          },
+                        ]}
+                      >
+                        <div class="row-main">
+                          <div class="row-title">
+                            <span>{row().name}</span>
+                            <button
+                              type="button"
+                              class="endpoint-code-pill mono"
+                              title="点击复制代理地址"
+                              aria-label={`复制 ${row().name} 代理地址 ${row().listenEndpoint}`}
+                              onClick={() => { void copyText(proxyCopyValue(), '代理地址') }}
+                            >
+                              <span>{row().listenEndpoint}</span>
+                              <CopyIcon size={12} />
+                            </button>
+                            <Show when={row().has_auth}>
+                              <span class="mono-tag indigo">账号认证</span>
+                            </Show>
+                          </div>
+
+                          <div class="row-sub">
+                            HTTP / SOCKS5 混合监听
+                            {row().detourRelay ? ` · 前置跳板: ${cleanNodeDisplay(row().detourRelay!).name}` : ''}
+                          </div>
+                        </div>
+
+                        <div class="grid-cell">
+                          <Show
+                            when={!row().blocked}
+                            fallback={
+                              <span class="badge crimson">
+                                <span class="status-dot crimson" aria-hidden="true" />
+                                <span>节点不可用 · 已阻断 ({cleanedOutbound().name})</span>
+                              </span>
+                            }
+                          >
+                            <span class="badge emerald">
+                              <span class="status-dot emerald" aria-hidden="true" />
+                              <Show when={cleanedOutbound().code}>
+                                {(code) => <span class="region-pill" data-region={code()}>{code()}</span>}
+                              </Show>
+                              <span>
+                                {row().outbound === 'proxy'
+                                  ? '默认代理'
+                                  : row().outbound === 'direct'
+                                    ? '本地直连'
+                                    : cleanedOutbound().name}
+                              </span>
+                            </span>
+                          </Show>
+                        </div>
+
+                        <span class="grid-cell-num num">
+                          ↓ {formatSpeed(row().downloadSpeed)} · {row().connectionCount} 连接
+                        </span>
+
+                        <Show when={app().accessPortsSupported()}>
+                          <div class="grid-cell-actions">
+                            <button
+                              type="button"
+                              class="icon-button"
+                              title="编辑独立端口"
+                              aria-label={`编辑独立端口 ${row().name}`}
+                              onClick={() => openEditPortDialog(row())}
+                            >
+                              <EditIcon size={ICON.sm} />
+                            </button>
+
+                            <button
+                              type="button"
+                              class="icon-button danger"
+                              title="删除独立端口"
+                              aria-label={`删除独立端口 ${row().name}`}
+                              onClick={() => app().handleOpenDeleteAccessPortConfirm(row())}
+                            >
+                              <Trash2Icon size={ICON.sm} />
+                            </button>
+                          </div>
+                        </Show>
+                      </div>
+                    )
+                  }}
+                </For>
+              </div>
+            </Show>
+          </div>
         </section>
       </Show>
 
       {/* Tab 3: Custom Routing Rules */}
       <Show when={activeTab() === 'rules'}>
-        <section class="surface-box" aria-label="自定义规则列表">
-          <div class="surface-toolbar">
-            <div class="workbench-group">
-              <div class="studio-search">
-                <SearchIcon size={ICON.sm} />
-                <input
-                  type="search"
-                  aria-label="搜索规则"
-                  placeholder="搜索域名、IP 或出口…"
-                  value={query()}
-                  onInput={(e) => setQuery(e.currentTarget.value)}
-                />
+        <section class="surface-box workspace-workbench" aria-label="自定义规则列表">
+          <div class="workbench-head">
+            <div class="surface-toolbar">
+              <div class="workbench-group">
+                <div class="studio-search">
+                  <SearchIcon size={ICON.sm} />
+                  <input
+                    type="search"
+                    aria-label="搜索规则"
+                    placeholder="搜索域名、IP 或出口…"
+                    value={query()}
+                    onInput={(e) => setQuery(e.currentTarget.value)}
+                  />
+                </div>
+
+                <Show when={deviceRuleCount() > 0}>
+                  <SelectPopover
+                    ariaLabel="规则显示范围"
+                    size="sm"
+                    align="left"
+                    value={ruleScope()}
+                    options={ruleScopeOptions()}
+                    searchableThreshold={10}
+                    onChange={(val) => setRuleScope(val as RuleScopeFilter)}
+                  />
+                </Show>
               </div>
 
-              <Show when={deviceRuleCount() > 0}>
-                <SelectPopover
-                  ariaLabel="规则显示范围"
+              <div class="surface-actions">
+                <Button
+                  tone="primary"
                   size="sm"
-                  align="left"
-                  value={ruleScope()}
-                  options={ruleScopeOptions()}
-                  searchableThreshold={10}
-                  onChange={(val) => setRuleScope(val as RuleScopeFilter)}
-                />
-              </Show>
-            </div>
-
-            <div class="surface-actions">
-              <Button
-                tone="primary"
-                size="sm"
-                icon={<PlusIcon size={ICON.xs} />}
-                onClick={() => setRuleDrawerOpen(true)}
-              >
-                新建规则
-              </Button>
-            </div>
-          </div>
-
-          <div class="surface-note">
-            <span>
-              匹配顺序：独立代理端口 → 内网与大陆直连（规则分流模式）→ 设备与自定义规则 → 默认代理出口
-            </span>
-          </div>
-
-          <Show
-            when={visibleRules().length > 0}
-            fallback={
-              <div class="empty-state">
-                {app().rules().length === 0
-                  ? '暂无自定义分流规则，点击上方「新建规则」添加。'
-                  : ruleScope() === 'general' && deviceRuleCount() > 0 && !query().trim()
-                    ? `当前仅有 ${deviceRuleCount()} 条局域网设备绑定规则，可在「局域网设备」标签页集中管理。`
-                    : '没有匹配当前筛选条件的规则。'}
+                  icon={<PlusIcon size={ICON.xs} />}
+                  onClick={() => setRuleDrawerOpen(true)}
+                >
+                  新建规则
+                </Button>
               </div>
-            }
-          >
-            <div class="grid-table-head grid-rules" role="presentation">
-              <span>序号</span>
-              <span>类型</span>
-              <span>匹配条件</span>
-              <span>目标出口</span>
-              <span class="grid-col-right">操作</span>
             </div>
-            <div class="hairline-list">
-              <For each={visibleRules()} keyed={(rule) => `${rule.index}:${rule.raw}`}>
-                {(rule) => {
-                  const targetState = () => describeRuleTarget(rule())
-                  return (
-                    <div class={['hairline-row', 'grid-row', 'grid-rules', { 'danger-tint': Boolean(rule().skipped) }]}>
-                      <span class="mono-tag num">#{rule().index + 1}</span>
-                      <span class="mono-tag">
-                        {rule().field ? ruleFieldLabel(rule().field!) : 'JSON'}
-                      </span>
-                      <span class="grid-cell grid-rule-value mono">
-                        {rule().value || rule().raw}
-                      </span>
-                      <span class={['grid-cell', 'status-inline', { danger: Boolean(rule().skipped) }]}>
-                        <span class={['status-dot', targetState().tone]} />
-                        <span>{targetState().text}</span>
-                      </span>
-                      <div class="grid-cell-actions single">
-                        <button
-                          type="button"
-                          class="icon-button danger"
-                          aria-label={`删除规则 #${rule().index + 1}`}
-                          title="删除规则"
-                          onClick={() => app().handleOpenDeleteRuleConfirm(rule())}
-                        >
-                          <Trash2Icon size={ICON.sm} />
-                        </button>
+
+            <div class="routing-pipeline" aria-label="规则匹配顺序">
+              <span class="routing-pipeline-label">匹配管线</span>
+              <span class="routing-step">
+                <span class="routing-step-num">1</span>
+                <span>独立代理端口</span>
+              </span>
+              <span class="routing-step-arrow" aria-hidden="true">→</span>
+              <span class={['routing-step', { bypassed: app().status().route_mode === 'global' }]}>
+                <span class="routing-step-num">2</span>
+                <span>
+                  {app().status().route_mode === 'global'
+                    ? '大陆直连（全局已跳过）'
+                    : '内网与大陆直连'}
+                </span>
+              </span>
+              <span class="routing-step-arrow" aria-hidden="true">→</span>
+              <span class="routing-step">
+                <span class="routing-step-num">3</span>
+                <span>设备与自定义规则</span>
+              </span>
+              <span class="routing-step-arrow" aria-hidden="true">→</span>
+              <span class="routing-step">
+                <span class="routing-step-num">4</span>
+                <span>默认代理出口</span>
+              </span>
+            </div>
+
+            <Show when={visibleRules().length > 0}>
+              <div class="grid-table-head grid-rules" role="presentation">
+                <span>序号</span>
+                <span>类型</span>
+                <span>匹配条件</span>
+                <span>目标出口</span>
+                <span class="grid-col-right">操作</span>
+              </div>
+            </Show>
+          </div>
+
+          <div class="workbench-scroll-body">
+            <Show
+              when={visibleRules().length > 0}
+              fallback={
+                <div class="empty-state">
+                  {app().rules().length === 0
+                    ? '暂无自定义分流规则，点击上方「新建规则」添加。'
+                    : ruleScope() === 'general' && deviceRuleCount() > 0 && !query().trim()
+                      ? `当前仅有 ${deviceRuleCount()} 条局域网设备绑定规则，可在「局域网设备」标签页集中管理。`
+                      : '没有匹配当前筛选条件的规则。'}
+                </div>
+              }
+            >
+              <div class="hairline-list">
+                <For each={visibleRules()} keyed={(rule) => `${rule.index}:${rule.raw}`}>
+                  {(rule) => {
+                    const targetState = () => describeRuleTarget(rule())
+                    return (
+                      <div class={['hairline-row', 'grid-row', 'grid-rules', { 'danger-tint': Boolean(rule().skipped) }]}>
+                        <span class="grid-rule-index num">#{rule().index + 1}</span>
+                        <span class={['mono-tag', ruleFieldTone(rule().field)]}>
+                          {rule().field ? ruleFieldLabel(rule().field!) : 'JSON'}
+                        </span>
+                        <span class="grid-cell grid-rule-value mono">
+                          {rule().value || rule().raw}
+                        </span>
+                        <div class="grid-cell">
+                          <span class={['badge', targetState().tone]}>
+                            <span class={['status-dot', targetState().dotTone]} aria-hidden="true" />
+                            <span>{targetState().text}</span>
+                          </span>
+                        </div>
+                        <div class="grid-cell-actions single">
+                          <button
+                            type="button"
+                            class="icon-button danger"
+                            aria-label={`删除规则 #${rule().index + 1}`}
+                            title="删除规则"
+                            onClick={() => app().handleOpenDeleteRuleConfirm(rule())}
+                          >
+                            <Trash2Icon size={ICON.sm} />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )
-                }}
-              </For>
-            </div>
-          </Show>
+                    )
+                  }}
+                </For>
+              </div>
+            </Show>
+          </div>
         </section>
       </Show>
 

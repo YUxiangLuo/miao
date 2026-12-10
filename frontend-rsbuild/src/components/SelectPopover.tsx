@@ -24,6 +24,7 @@ export interface SelectPopoverProps {
   align?: 'left' | 'right'
   size?: 'sm' | 'md'
   fullWidth?: boolean
+  tintedTrigger?: boolean
   class?: string
 }
 
@@ -262,7 +263,12 @@ export function SelectPopover(props: SelectPopoverProps): JSX.Element {
       <button
         ref={(el) => { triggerEl = el }}
         type="button"
-        class={['picker-trigger', props.size ?? 'md', { open: open() }]}
+        class={[
+          'picker-trigger',
+          props.size ?? 'md',
+          props.tintedTrigger && selectedOption()?.tone ? `tone-${selectedOption()!.tone}` : undefined,
+          { open: open() },
+        ]}
         aria-label={props.ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open() ? 'true' : 'false'}
@@ -275,7 +281,7 @@ export function SelectPopover(props: SelectPopoverProps): JSX.Element {
             <span class={['status-dot', selectedOption()!.tone]} aria-hidden="true" />
           </Show>
           <Show when={selectedDisplay().code}>
-            {(code) => <span class="mono-tag">{code()}</span>}
+            {(code) => <span class="region-pill" data-region={code()}>{code()}</span>}
           </Show>
           <span class="picker-trigger-label">{selectedDisplay().name}</span>
         </span>
@@ -362,7 +368,7 @@ export function SelectPopover(props: SelectPopoverProps): JSX.Element {
                             <span class={['status-dot', item().option.tone]} aria-hidden="true" />
                           </Show>
                           <Show when={item().display.code}>
-                            {(code) => <span class="mono-tag">{code()}</span>}
+                            {(code) => <span class="region-pill" data-region={code()}>{code()}</span>}
                           </Show>
                           <span class="picker-trigger-label">{item().display.name}</span>
                         </span>

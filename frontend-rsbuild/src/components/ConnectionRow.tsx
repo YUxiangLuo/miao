@@ -64,6 +64,14 @@ export function ConnectionRow(props: ConnectionRowProps) {
   const direct = createMemo(() => isDirectOutbound(outbound()))
   const outboundDisplay = createMemo(() => cleanNodeDisplay(outbound()))
 
+  const networkTag = createMemo(() => {
+    const meta = props.connection.metadata || {}
+    return [
+      meta.network ? String(meta.network).toUpperCase() : '',
+      meta.destinationPort || '',
+    ].filter(Boolean).join('/')
+  })
+
   const subtitle = createMemo(() => {
     const meta = props.connection.metadata || {}
     const sourceIp = meta.sourceIP ? (props.seatLabels?.[meta.sourceIP] || meta.sourceIP) : null
@@ -72,12 +80,8 @@ export function ConnectionRow(props: ConnectionRowProps) {
     const rule = connectionRule(props.connection)
     const ruleText = formatStudioRuleText(rule)
     const processName = processNameOf(meta.processPath)
-    const network = [
-      meta.network ? String(meta.network).toUpperCase() : '',
-      meta.destinationPort || '',
-    ].filter(Boolean).join('/')
     const duration = connectionDuration(props.connection)
-    return [sourceIp, portTag, ruleText !== '-' ? ruleText : null, processName, network, duration !== '--' ? duration : null]
+    return [sourceIp, portTag, ruleText !== '-' ? ruleText : null, processName, duration !== '--' ? duration : null]
       .filter(Boolean)
       .join(' · ')
   })
@@ -85,7 +89,7 @@ export function ConnectionRow(props: ConnectionRowProps) {
 
   return (
     <article
-      class={['conn-row', active() ? 'active' : 'idle']}
+      class={['conn-row', active() ? 'active' : 'idle', { 'is-direct': direct() }]}
       aria-label={`${domain()} 链接`}
       data-flip-key={props.connection.id}
       role="listitem"
@@ -95,7 +99,12 @@ export function ConnectionRow(props: ConnectionRowProps) {
       <div class="conn-row-main">
         <SiteMark domain={domain()} />
         <div class="conn-row-id">
-          <strong class="conn-row-title" title={domain()}>{domain()}</strong>
+          <div class="conn-row-title-line">
+            <strong class="conn-row-title" title={domain()}>{domain()}</strong>
+            <Show when={networkTag()}>
+              {(net) => <span class="conn-net-chip">{net()}</span>}
+            </Show>
+          </div>
           <span class="conn-row-sub" title={subtitle()}>{subtitle()}</span>
         </div>
         <span
@@ -110,22 +119,22 @@ export function ConnectionRow(props: ConnectionRowProps) {
           </span>
         </span>
         <span class="conn-row-speed">
-          <small class="tone-download">
+          <small class={['tone-download', props.connection.downloadSpeed > 0 ? 'has-rate' : 'is-zero']}>
             <ArrowDownIcon size={ICON.xs} />
             <AnimatedValue value={formatSpeed(props.connection.downloadSpeed)} />
           </small>
-          <small class="tone-upload">
+          <small class={['tone-upload', props.connection.uploadSpeed > 0 ? 'has-rate' : 'is-zero']}>
             <ArrowUpIcon size={ICON.xs} />
             <AnimatedValue value={formatSpeed(props.connection.uploadSpeed)} />
           </small>
         </span>
         <span class="conn-row-total">
           <span class="conn-row-total-label">累计</span>
-          <small class="tone-download">
+          <small class={['tone-download', props.connection.download > 0 ? undefined : 'is-zero']}>
             <ArrowDownIcon size={ICON.xs} />
             <AnimatedValue value={formatBytes(props.connection.download)} />
           </small>
-          <small class="tone-upload">
+          <small class={['tone-upload', props.connection.upload > 0 ? undefined : 'is-zero']}>
             <ArrowUpIcon size={ICON.xs} />
             <AnimatedValue value={formatBytes(props.connection.upload)} />
           </small>

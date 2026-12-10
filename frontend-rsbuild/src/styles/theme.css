@@ -1,6 +1,6 @@
-/* Harbor Industrial Light Design System & Precision Instrument Motion Tokens
- * Aligned with HypeScaleS (Meta Business Suite Light Specification × W3C DTCG 2025.10 Motion).
- * Zero dark-mode overrides, minimum 12px font-size, WCAG 2.1 AA >= 4.5:1 text & WCAG 1.4.11 >= 3.0:1 control borders.
+/* Harbor Precision Light Design System & Motion Tokens
+ * Layered cool-slate surfaces, tactile soft-shadow controls, semantic protocol/region accents,
+ * minimum 12px font-size, and WCAG 2.1 AA >= 4.5:1 foreground contrast across all surfaces.
  */
 
 :root {
@@ -19,71 +19,101 @@
   --text-xl: 1.25rem;      /* 20px */
   --text-2xl: 1.5rem;      /* 24px */
 
-  /* Industrial Light Surfaces */
+  /* Precision Light Layered Surfaces */
   --color-canvas: #f2f4f7;
+  --color-sidebar: #f8fafc;
   --color-surface: #ffffff;
-  --color-surface-subtle: #f7f8fa;
-  --color-surface-hover: #f0f2f5;
-  --color-surface-active: #e8f1ff;
-  --color-surface-inverted: #1c1e21;
+  --color-surface-subtle: #f6f8fb;
+  --color-surface-tray: #f4f6fa;
+  --color-surface-hover: #eef2f7;
+  --color-surface-active: #edf4ff;
+  --color-surface-inverted: #0f172a;
   --color-surface-inverted-foreground: #ffffff;
 
-  /* Borders: Decorative Dividers vs WCAG 1.4.11 (>= 3.0:1) Interactive Control Boundaries */
-  --color-border-subtle: #e4e6eb;
-  --color-border: #d0d7de;
-  --color-border-control: #868e98;
-  --color-border-strong: #78818c;
+  /* Borders: Delicate Layered Hairlines & Tactile Control Edges (paired with soft elevation) */
+  --color-border-subtle: #e6ebf2;
+  --color-border: #d8e0eb;
+  --color-border-control: #cbd5e1;
+  --color-border-strong: #7d8b9e;
 
-  /* Typography Hierarchy (all >= 4.5:1 across all 6 light surfaces) */
-  --color-foreground: #1c1e21;
-  --color-muted-foreground: #555a62;
-  --color-subtle-foreground: #61666e;
+  /* Typography Hierarchy (core text >= 4.5:1 across all 6 light surfaces) */
+  --color-foreground: #0f172a;
+  --color-muted-foreground: #475569;
+  --color-subtle-foreground: #5b6778;
+  --color-faint-foreground: #8895a7;
 
-  /* Accessible Focus Indicator (5.72:1 on white, 5.19:1 on canvas) */
-  --color-focus-ring: #005ce6;
-  --focus-ring-halo: rgba(0, 92, 230, 0.28);
+  /* Accessible Focus Indicator (5.17:1 on white, 4.69:1 on canvas) */
+  --color-focus-ring: #2563eb;
+  --focus-ring-halo: rgba(37, 99, 235, 0.22);
 
-  /* Primary Accent — Accessible Industrial Blue */
-  --color-primary: #005ce6;
-  --color-primary-hover: #004cc2;
-  --color-primary-active: #003da1;
+  /* Primary Accent — Precision Cobalt Blue */
+  --color-primary: #2563eb;
+  --color-primary-hover: #1d4ed8;
+  --color-primary-active: #1e40af;
   --color-primary-foreground: #ffffff;
-  --color-primary-soft: #e8f1ff;
-  --color-primary-border: #b3d1ff;
+  --color-primary-soft: #eff6ff;
+  --color-primary-border: #bfdbfe;
 
   /* Secondary Neutral Action */
-  --color-secondary: #e4e6eb;
-  --color-secondary-hover: #d8dadf;
-  --color-secondary-foreground: #1c1e21;
+  --color-secondary: #e8edf4;
+  --color-secondary-hover: #dde4ee;
+  --color-secondary-foreground: #0f172a;
 
   /* Symmetric Semantic Status Colors (all pass WCAG 2.1 AA >= 4.5:1) */
-  --color-success: #1a7f37;
+  --color-success: #15803d;
+  --color-success-dot: #16a34a;
   --color-success-foreground: #ffffff;
-  --color-success-soft: #dafbe1;
-  --color-success-border: #aceebb;
+  --color-success-soft: #ecfdf3;
+  --color-success-border: #bbf7d0;
 
-  --color-warning: #916000;
+  --color-warning: #a15500;
+  --color-warning-dot: #d97706;
   --color-warning-foreground: #ffffff;
-  --color-warning-soft: #fff8c5;
-  --color-warning-border: #f5d669;
+  --color-warning-soft: #fffbeb;
+  --color-warning-border: #fde68a;
 
-  --color-destructive: #c9242f;
-  --color-destructive-hover: #a40e26;
+  --color-destructive: #c81e1e;
+  --color-destructive-hover: #9b1c1c;
   --color-destructive-foreground: #ffffff;
-  --color-destructive-soft: #ffebe9;
-  --color-destructive-border: #ffcecb;
+  --color-destructive-soft: #fef2f2;
+  --color-destructive-border: #fecaca;
 
-  --color-info: #005ce6;
+  --color-info: #2563eb;
   --color-info-foreground: #ffffff;
-  --color-info-soft: #e8f1ff;
-  --color-info-border: #b3d1ff;
+  --color-info-soft: #eff6ff;
+  --color-info-border: #bfdbfe;
+
+  /* Extended Categorical Accents (Protocols, Regions, Icons & Avatars) */
+  --color-indigo: #4338ca;
+  --color-indigo-soft: #eef2ff;
+  --color-indigo-border: #c7d2fe;
+
+  --color-violet: #6d28d9;
+  --color-violet-soft: #f5f3ff;
+  --color-violet-border: #ddd6fe;
+
+  --color-teal: #0f766e;
+  --color-teal-soft: #f0fdfa;
+  --color-teal-border: #99f6e4;
+
+  --color-sky: #0369a1;
+  --color-sky-soft: #f0f9ff;
+  --color-sky-border: #bae6fd;
+
+  --color-orange: #c2410c;
+  --color-orange-soft: #fff7ed;
+  --color-orange-border: #fed7aa;
+
+  --color-rose: #be123c;
+  --color-rose-soft: #fff1f2;
+  --color-rose-border: #fecdd3;
 
   /* Geometry */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
-  --radius-2xl: 12px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 9px;
+  --radius-xl: 12px;
+  --radius-2xl: 14px;
 
   /* Global Structural Grid (4px spatial rhythm shared across sidebar, topbars & cards) */
   --shell-top-inset: 16px;
@@ -92,11 +122,14 @@
   --shell-section-gap: 12px;
   --shell-card-x: 16px;
 
-  /* Elevation */
-  --shadow-xs: 0 1px 2px rgba(28, 30, 33, 0.05);
-  --shadow-sm: 0 1px 3px rgba(28, 30, 33, 0.08), 0 1px 2px rgba(28, 30, 33, 0.04);
-  --shadow-md: 0 4px 12px rgba(28, 30, 33, 0.08), 0 1px 3px rgba(28, 30, 33, 0.05);
-  --shadow-lg: 0 12px 28px rgba(28, 30, 33, 0.14), 0 2px 6px rgba(28, 30, 33, 0.06);
+  /* Layered Elevation System */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 1px rgba(15, 23, 42, 0.03);
+  --shadow-control: 0 1px 2px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --shadow-primary: 0 1px 2px rgba(37, 99, 235, 0.28), 0 2px 6px -1px rgba(37, 99, 235, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 4px 12px -4px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 6px -1px rgba(15, 23, 42, 0.07), 0 1px 2px -1px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 8px 20px -4px rgba(15, 23, 42, 0.10), 0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 18px 40px -8px rgba(15, 23, 42, 0.16), 0 4px 12px -2px rgba(15, 23, 42, 0.06);
 
   /* 9-Step Strictly Monotonic Z-Index Ladder (floating strictly above sheet & dialog) */
   --z-sticky: 10;
@@ -156,7 +189,7 @@
   /* Semantic Aliases for Legacy/Shared Selectors */
   --bg: var(--color-canvas);
   --bg-canvas: var(--color-canvas);
-  --bg-sidebar: var(--color-surface);
+  --bg-sidebar: var(--color-sidebar);
   --bg-surface: var(--color-surface);
   --bg-subtle: var(--color-surface-subtle);
   --bg-well: var(--color-surface-hover);
@@ -259,12 +292,12 @@ input[type="number"],
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border);
+  background: rgba(148, 163, 184, 0.45);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-border-strong);
+  background: rgba(100, 116, 139, 0.65);
 }
 
 .truncate {

@@ -5,7 +5,22 @@ import { formatDelay } from '../utils'
 import type { NodesTabKey, RoutingTabKey } from '../hooks/useAppData'
 import type { useAppController } from '../hooks/useAppController'
 import { cleanNodeDisplay } from './SelectPopover'
-import { SearchIcon } from './icons'
+import {
+  ActivityIcon,
+  GlobeIcon,
+  ListPlusIcon,
+  MonitorSmartphoneIcon,
+  NetworkIcon,
+  RefreshCwIcon,
+  RocketIcon,
+  RouteIcon,
+  RssIcon,
+  SearchIcon,
+  ServerIcon,
+  SettingsIcon,
+  ZapIcon,
+  type IconProps,
+} from './icons'
 
 export interface CommandPaletteProps {
   open: boolean
@@ -24,6 +39,7 @@ interface CommandEntry {
   group: string
   label: string
   keywords: string
+  icon?: (props: IconProps) => ReturnType<typeof GlobeIcon>
   code?: string | null
   badge?: string
   activeDot?: boolean
@@ -122,6 +138,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '页面导航',
         label: '前往 代理节点',
         keywords: 'nodes 代理节点 节点 出口 选路 测速 首页 proxies',
+        icon: GlobeIcon,
         badge: app.activeNav() === 'nodes' && nodesTab === 'pool' ? '当前' : undefined,
         run: () => jumpNodes('pool'),
       },
@@ -130,6 +147,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '页面导航',
         label: '前往 节点源管理（订阅与手动节点）',
         keywords: 'sources 节点源 订阅 手动节点 线路 subs',
+        icon: RssIcon,
         badge: app.activeNav() === 'nodes' && nodesTab === 'sources' ? '当前' : undefined,
         run: () => jumpNodes('sources'),
       },
@@ -138,6 +156,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '页面导航',
         label: '前往 分流隔离',
         keywords: 'routing 分流隔离 分流 隔离 局域网 设备 独立端口 规则 lan terminals ports rules',
+        icon: RouteIcon,
         badge: app.activeNav() === 'routing' ? '当前' : undefined,
         run: () => jumpRouting(),
       },
@@ -146,6 +165,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '页面导航',
         label: '前往 实时连接',
         keywords: 'connections 实时连接 连接 流量 监控 连通性',
+        icon: ActivityIcon,
         badge: app.activeNav() === 'connections' ? '当前' : undefined,
         run: () => app.setActiveNav('connections'),
       },
@@ -154,6 +174,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '页面导航',
         label: '前往 系统设置',
         keywords: 'settings 系统设置 设置 mcp 更新 版本 动效 定时刷新',
+        icon: SettingsIcon,
         badge: app.activeNav() === 'settings' ? '当前' : undefined,
         run: () => app.setActiveNav('settings'),
       },
@@ -162,6 +183,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '快捷操作',
         label: '粘贴分享链接添加节点',
         keywords: '导入 分享链接 vless hy2 hysteria2 trojan ss vmess tuic link node',
+        icon: ListPlusIcon,
         badge: '导入',
         run: () => app.openNodeModal('link'),
       },
@@ -170,6 +192,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '快捷操作',
         label: '添加 SOCKS5 节点',
         keywords: 'socks5 手动 代理 节点 新增',
+        icon: ServerIcon,
         badge: 'SOCKS5',
         run: () => app.openNodeModal('socks'),
       },
@@ -179,6 +202,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
             group: '快捷操作',
             label: 'SSH 部署 VPS 节点',
             keywords: 'ssh vps 部署 云服务器 hysteria2',
+            icon: RocketIcon,
             badge: 'VPS',
             run: () => app.openNodeModal('vps'),
           }]
@@ -188,6 +212,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '快捷操作',
         label: '刷新全部订阅源',
         keywords: 'refresh subs 刷新 更新 订阅 节点池',
+        icon: RefreshCwIcon,
         badge: app.subs?.() ? `${app.subs().length} 个` : undefined,
         run: () => { void app.handleRefreshSubscriptions() },
       },
@@ -199,6 +224,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '分流隔离',
         label: `独立端口 · ${port.name}`,
         keywords: `${port.name} ${port.port} ${port.outbound} 独立端口 端口`,
+        icon: NetworkIcon,
         badge: `:${port.port}`,
         run: () => jumpRouting('ports'),
       })
@@ -211,6 +237,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '分流隔离',
         label: `局域网设备 · ${title}`,
         keywords: `${title} ${term.ip} ${term.department ?? ''} ${term.mac ?? ''} 局域网 设备`,
+        icon: MonitorSmartphoneIcon,
         badge: term.ip,
         run: () => jumpRouting('devices'),
       })
@@ -226,6 +253,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         group: '切换默认出口',
         label: `切换出口 · ${display.name}`,
         keywords: `${nodeName} ${display.name} ${display.code ?? ''} 出口 切换 节点 proxy`,
+        icon: ZapIcon,
         code: display.code,
         badge: measured !== undefined ? formatDelay(measured) : (isCurrent ? '当前出口' : undefined),
         activeDot: isCurrent,
@@ -380,11 +408,21 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
                       onClick={() => executeEntry(row().entry)}
                     >
                       <span class="picker-option-main">
+                        <Show when={row().entry.icon}>
+                          {(IconFn) => {
+                            const Icon = IconFn()
+                            return (
+                              <span class="cmd-item-icon" aria-hidden="true">
+                                <Icon size={13} />
+                              </span>
+                            )
+                          }}
+                        </Show>
                         <Show when={row().entry.activeDot}>
                           <span class="status-dot emerald" aria-hidden="true" />
                         </Show>
                         <Show when={row().entry.code}>
-                          {(code) => <span class="mono-tag">{code()}</span>}
+                          {(code) => <span class="region-pill" data-region={code()}>{code()}</span>}
                         </Show>
                         <span class="picker-trigger-label">{row().entry.label}</span>
                       </span>
@@ -396,6 +434,24 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
                 )}
               </For>
             </Show>
+          </div>
+
+          <div class="cmd-footer" aria-hidden="true">
+            <div class="cmd-footer-hints">
+              <span class="cmd-footer-hint">
+                <span class="kbd-chip">↑↓</span>
+                <span>切换</span>
+              </span>
+              <span class="cmd-footer-hint">
+                <span class="kbd-chip">↵</span>
+                <span>执行</span>
+              </span>
+              <span class="cmd-footer-hint">
+                <span class="kbd-chip">ESC</span>
+                <span>关闭</span>
+              </span>
+            </div>
+            <span class="num">{filteredRows().length} 项</span>
           </div>
         </div>
       </div>

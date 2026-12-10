@@ -93,15 +93,37 @@ export function extractNodeMultiplier(rawName: string): string | null {
   return `${rawNum}x`
 }
 
+function fallbackRegionCode(rawName: string, cleanedCode: string | null): string | null {
+  if (cleanedCode) return cleanedCode
+  const bucket = classifyProxyRegion(rawName)
+  if (bucket === 'other') return null
+  return bucket.toUpperCase()
+}
+
+function multiplierTone(multLabel: string): 'high' | 'low' | 'normal' {
+  const n = Number.parseFloat(multLabel)
+  if (!Number.isFinite(n)) return 'normal'
+  if (n > 1) return 'high'
+  if (n < 1) return 'low'
+  return 'normal'
+}
+
+function subStatusBadge(sub: SubStatus): { tone: 'emerald' | 'cobalt' | 'crimson' | 'amber'; label: string } {
+  if (sub.state === 'refreshing') return { tone: 'cobalt', label: '刷新中' }
+  if (sub.state === 'failed') return { tone: 'crimson', label: '拉取失败' }
+  if (sub.state === 'pending') return { tone: 'amber', label: '待拉取' }
+  return { tone: 'emerald', label: '已就绪' }
+}
+
 function formatSubStateText(sub: SubStatus): string {
   const enabledCount = Math.max(0, sub.node_count - sub.disabled_count)
   if (sub.state === 'refreshing') return '正在拉取更新…'
   if (sub.state === 'failed') {
-    return sub.error ? `拉取失败：${sub.error}` : '拉取失败'
+    return sub.error ? sub.error : '节点源请求异常'
   }
   if (sub.state === 'pending') return '等待首次拉取'
   if (sub.disabled_count > 0) {
-    return `已启用 ${enabledCount} / 共 ${sub.node_count} 个节点`
+    return `启用 ${enabledCount} / 共 ${sub.node_count} 节点`
   }
   return `共 ${sub.node_count} 个节点`
 }
@@ -147,6 +169,25 @@ export function NodesView(props: NodesViewProps) {
 
   const candidateNodes = createMemo(() => app().primaryGroup()?.all ?? [])
   const currentNode = createMemo(() => app().primaryGroup()?.now ?? '')
+  const currentNodeMeta = createMemo(() => {
+    const raw = currentNode()
+    if (!raw) return null
+    const cleaned = cleanNodeDisplay(raw)
+    const regionCode = fallbackRegionCode(raw, cleaned.code)
+    const proto = compactProtocolLabel(app().nodeProtocols()[raw])
+    const delay = app().delays()[raw]
+    const tone = getDelayTone(delay)
+    return {
+      raw,
+      name: cleaned.name,
+      regionCode,
+      proto,
+      protoKey: proto ? proto.toLowerCase() : null,
+      delay,
+      tone,
+      testing: Boolean(app().testingNodes()[raw]),
+    }
+  })
 
   let prevSelectedNode = ''
   const selectedNodeMap = createProjection<Record<string, boolean>>((draft) => {
@@ -399,6 +440,43 @@ export function NodesView(props: NodesViewProps) {
                     }}
                   />
                 </Show>
+
+                <Show when={app().status().ready && currentNodeMeta()}>
+                  {(active) => (
+                    <button
+                      type="button"
+                      class="nodes-active-pill"
+                      title={`当前出口：${active().name}（点击重新测速并回到顶部）`}
+                      onClick={() => {
+                        resetMatrixScroll()
+                        if (!active().testing) {
+                          app().handleTestDelay(active().raw)
+                        }
+                      }}
+                    >
+                      <span class="status-dot cobalt" aria-hidden="true" />
+                      <Show when={active().regionCode}>
+                        {(code) => <span class="region-pill" data-region={code()}>{code()}</span>}
+                      </Show>
+                      <span class="nodes-active-pill-name">{active().name}</span>
+                      <Show when={active().delay != null}>
+                        <span
+                          class={[
+                            'nodes-active-pill-delay',
+                            'latency-text',
+                            {
+                              fast: active().tone === 'fast',
+                              medium: active().tone === 'medium',
+                              slow: active().tone === 'slow' || active().tone === 'timeout',
+                            },
+                          ]}
+                        >
+                          {formatDelay(active().delay)}
+                        </span>
+                      </Show>
+                    </button>
+                  )}
+                </Show>
               </div>
 
               <Show when={app().status().ready && candidateNodes().length > 0}>
@@ -577,6 +655,7 @@ export function NodesView(props: NodesViewProps) {
                         let cardEl: HTMLDivElement | undefined
                         const selected = () => Boolean(selectedNodeMap[nodeName])
                         const cleaned = createMemo(() => cleanNodeDisplay(nodeName))
+                        const regionCode = createMemo(() => fallbackRegionCode(nodeName, cleaned().code))
                         const protocol = createMemo(() => compactProtocolLabel(app().nodeProtocols()[nodeName]))
                         const multiplier = createMemo(() => extractNodeMultiplier(nodeName))
                         const delay = () => app().delays()[nodeName]
@@ -620,8 +699,12 @@ export function NodesView(props: NodesViewProps) {
                               onClick={() => { void onSelectCard() }}
                             >
                               <span class="node-card-top">
-                                <Show when={cleaned().code}>
-                                  {(code) => <span class="node-region-code">{code()}</span>}
+                                <Show when={regionCode()}>
+                                  {(code) => (
+                                    <span class="node-region-code region-pill" data-region={code()}>
+                                      {code()}
+                                    </span>
+                                  )}
                                 </Show>
                                 <span class="node-card-name">{cleaned().name}</span>
                                 <Show when={selected()}>
@@ -633,10 +716,26 @@ export function NodesView(props: NodesViewProps) {
 
                               <span class="node-card-meta">
                                 <Show when={protocol()}>
-                                  {(proto) => <span class="node-meta-proto">{proto()}</span>}
+                                  {(proto) => (
+                                    <span
+                                      class="proto-badge"
+                                      data-proto={proto().toLowerCase()}
+                                    >
+                                      {proto()}
+                                    </span>
+                                  )}
                                 </Show>
                                 <Show when={multiplier()}>
-                                  {(mult) => <span class="node-meta-mult">{mult()}</span>}
+                                  {(mult) => (
+                                    <span
+                                      class={[
+                                        'node-meta-mult',
+                                        multiplierTone(mult()),
+                                      ]}
+                                    >
+                                      {mult()}
+                                    </span>
+                                  )}
                                 </Show>
                                 <Show when={selected()}>
                                   <Show when={protocol() || multiplier()}>
@@ -717,7 +816,7 @@ export function NodesView(props: NodesViewProps) {
             </h2>
             <div class="surface-actions">
               <Button
-                tone="ghost"
+                tone="secondary"
                 size="sm"
                 icon={<ClockIcon size={ICON.xs} />}
                 onClick={props.onOpenSchedule}
@@ -815,12 +914,14 @@ export function NodesView(props: NodesViewProps) {
             }
           >
             <div class="grid-table-head grid-subs" role="presentation">
-              <span>订阅地址与状态</span>
+              <span>订阅地址</span>
+              <span>状态与规模</span>
               <span class="grid-col-right">操作</span>
             </div>
             <div class="hairline-list" role="list" aria-label="订阅源列表">
               <For each={app().subs()} keyed={(sub) => sub.url}>
                 {(sub) => {
+                  const statusMeta = () => subStatusBadge(sub())
                   const dotTone = () => (
                     sub().state === 'ready'
                       ? 'emerald'
@@ -837,9 +938,13 @@ export function NodesView(props: NodesViewProps) {
                           <span class={['status-dot', dotTone()]} aria-hidden="true" />
                           <span class="mono truncate">{maskSubscription(sub().url)}</span>
                         </div>
-                        <div class={['row-sub', { 'text-danger': sub().state === 'failed' }]}>
-                          {formatSubStateText(sub())}
-                        </div>
+                        <Show when={sub().state === 'failed' && sub().error}>
+                          <div class="row-sub text-danger">{sub().error}</div>
+                        </Show>
+                      </div>
+                      <div class="grid-cell row-meta">
+                        <span class={['badge', statusMeta().tone]}>{statusMeta().label}</span>
+                        <span class="num">{formatSubStateText(sub())}</span>
                       </div>
                       <div class="grid-cell-actions mixed">
                         <Button
@@ -876,7 +981,7 @@ export function NodesView(props: NodesViewProps) {
             <div class="surface-actions">
               <Show when={app().status().vps_supported !== false}>
                 <Button
-                  tone="ghost"
+                  tone="secondary"
                   size="sm"
                   icon={<RocketIcon size={ICON.xs} />}
                   onClick={() => app().openNodeModal('vps')}
@@ -907,6 +1012,7 @@ export function NodesView(props: NodesViewProps) {
           >
             <div class="grid-table-head grid-manual-nodes" role="presentation">
               <span>节点信息</span>
+              <span>关联绑定</span>
               <span class="grid-col-right">延迟</span>
               <span class="grid-col-right">操作</span>
             </div>
@@ -915,12 +1021,7 @@ export function NodesView(props: NodesViewProps) {
                 {(row) => {
                   const cleaned = () => cleanNodeDisplay(row().node.tag)
                   const tone = () => getDelayTone(row().delay)
-                  const bindingsSummary = () => {
-                    const parts: string[] = []
-                    if (row().boundSeatCount > 0) parts.push(`已绑定 ${row().boundSeatCount} 台设备`)
-                    if (row().boundPortCount > 0) parts.push(`已绑定 ${row().boundPortCount} 个端口`)
-                    return parts.join(' · ')
-                  }
+                  const protoKey = () => row().node.node_type.toLowerCase()
 
                   return (
                     <div class={['hairline-row', 'grid-row', 'grid-manual-nodes', { 'danger-tint': !row().relayExists }]}>
@@ -937,10 +1038,10 @@ export function NodesView(props: NodesViewProps) {
                             ]}
                           />
                           <Show when={cleaned().code}>
-                            {(code) => <span class="mono-tag">{code()}</span>}
+                            {(code) => <span class="region-pill" data-region={code()}>{code()}</span>}
                           </Show>
                           <span>{cleaned().name}</span>
-                          <span class="mono-tag">{row().protocolLabel}</span>
+                          <span class="proto-badge" data-proto={protoKey()}>{row().protocolLabel}</span>
                         </div>
                         <div class="row-sub mono">
                           {row().node.server}:{row().node.server_port}
@@ -948,8 +1049,21 @@ export function NodesView(props: NodesViewProps) {
                           {row().detourRelay
                             ? ` · 前置跳板: ${cleanNodeDisplay(row().detourRelay!).name}${!row().relayExists ? ' (缺失)' : ''}`
                             : ''}
-                          {bindingsSummary() ? ` · ${bindingsSummary()}` : ''}
                         </div>
+                      </div>
+
+                      <div class="grid-cell row-meta">
+                        <Show
+                          when={row().boundSeatCount > 0 || row().boundPortCount > 0}
+                          fallback={<span class="badge slate">公共可用</span>}
+                        >
+                          <Show when={row().boundSeatCount > 0}>
+                            <span class="badge cobalt num">{row().boundSeatCount} 台设备</span>
+                          </Show>
+                          <Show when={row().boundPortCount > 0}>
+                            <span class="badge indigo num">{row().boundPortCount} 个端口</span>
+                          </Show>
+                        </Show>
                       </div>
 
                       <span

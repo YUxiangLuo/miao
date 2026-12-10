@@ -118,13 +118,41 @@ export function ConnectionsView(props: { app: AppController; banners?: JSX.Eleme
   })
 
   const filterKey = createMemo(() => `${pathFilter()}|${seatFilter()}|${portFilter()}|${keyword()}`)
+  const proxyRatio = createMemo(() => {
+    const total = counts().all
+    if (total <= 0) return 0
+    return Math.round((counts().proxy / total) * 100)
+  })
 
   return (
     <>
       <header class="workspace-topbar" data-tauri-drag-region="true">
         <div class="workspace-topbar-left">
           <h1 class="page-title">实时连接</h1>
-          <p class="workspace-topbar-sub">监控活动连接目标、命中规则与实时上下行速率</p>
+          <Show when={app().status().ready}>
+            <div class="conn-telemetry-strip">
+              <span class="conn-metric-pill">
+                <span class="status-dot cobalt" aria-hidden="true" />
+                <span>代理</span>
+                <strong>↓ {formatSpeed(splitStats().proxy.downloadSpeed)}</strong>
+              </span>
+              <span class="conn-metric-pill">
+                <span class="status-dot emerald" aria-hidden="true" />
+                <span>直连</span>
+                <strong>↓ {formatSpeed(splitStats().direct.downloadSpeed)}</strong>
+              </span>
+              <Show when={counts().all > 0}>
+                <div
+                  class="conn-ratio-bar"
+                  title={`代理 ${counts().proxy} 条 (${proxyRatio()}%) · 直连 ${counts().direct} 条 (${100 - proxyRatio()}%)`}
+                  aria-hidden="true"
+                >
+                  <div class="conn-ratio-proxy" style={{ width: `${proxyRatio()}%` }} />
+                  <div class="conn-ratio-direct" style={{ width: `${100 - proxyRatio()}%` }} />
+                </div>
+              </Show>
+            </div>
+          </Show>
         </div>
       </header>
 
@@ -136,25 +164,6 @@ export function ConnectionsView(props: { app: AppController; banners?: JSX.Eleme
       >
         <div class="workbench-head">
           <div class="workbench-bar">
-            <div class="workbench-group">
-              <span class="status-inline num">
-                <span class="status-dot cobalt" aria-hidden="true" />
-                <span>代理 ↓ {formatSpeed(splitStats().proxy.downloadSpeed)}</span>
-                <span style={{ color: 'var(--ink-muted)' }}>·</span>
-                <span class="status-dot emerald" aria-hidden="true" />
-                <span>直连 ↓ {formatSpeed(splitStats().direct.downloadSpeed)}</span>
-              </span>
-            </div>
-
-            <div class="workbench-group">
-              <ConnectivityCheck
-                status={app().status()}
-                backendUnreachable={app().backendUnreachable()}
-              />
-            </div>
-          </div>
-
-          <div class="workbench-subbar">
             <div class="workbench-group">
               <div class="seg-rail" role="group" aria-label="出口通道筛选">
                 <button
@@ -208,14 +217,21 @@ export function ConnectionsView(props: { app: AppController; banners?: JSX.Eleme
               </Show>
             </div>
 
-            <div class="studio-search">
-              <SearchIcon size={ICON.sm} />
-              <input
-                type="search"
-                aria-label="搜索实时连接"
-                placeholder="搜索域名、IP、进程或节点…"
-                value={keyword()}
-                onInput={(e) => setKeyword(e.currentTarget.value)}
+            <div class="workbench-group">
+              <div class="studio-search">
+                <SearchIcon size={ICON.sm} />
+                <input
+                  type="search"
+                  aria-label="搜索实时连接"
+                  placeholder="搜索域名、IP、进程或节点…"
+                  value={keyword()}
+                  onInput={(e) => setKeyword(e.currentTarget.value)}
+                />
+              </div>
+
+              <ConnectivityCheck
+                status={app().status()}
+                backendUnreachable={app().backendUnreachable()}
               />
             </div>
           </div>

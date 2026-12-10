@@ -20,5 +20,5 @@ export const HOME_SITE_CARD_WIDTH = 176
 export const HOME_SITE_CARD_GAP = 10
 export const HOME_CONNECTIONS_MORE_WIDTH = 56
 
-export const CONNECTION_ROW_HEIGHT = 60
-export const CONNECTION_ROW_GAP = 6
+export const CONNECTION_ROW_HEIGHT = 56
+export const CONNECTION_ROW_GAP = 0

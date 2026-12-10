@@ -10,11 +10,13 @@ import { VpsTasks } from './VpsTasks'
 import { CommandPalette, useCommandShortcut } from './CommandPalette'
 import { buildTerminalRows, isSingleSeatRule } from '../domain/terminals'
 import { buildAccessPortRows } from '../domain/accessPorts'
-import { NodesView } from '../views/NodesView'
+import { NodesView, compactProtocolLabel } from '../views/NodesView'
 import { RoutingView } from '../views/RoutingView'
 import { ConnectionsView } from '../views/ConnectionsView'
 import { SettingsView } from '../views/SettingsView'
-import { formatSpeed, formatUptime } from '../utils'
+import { cleanNodeDisplay } from './SelectPopover'
+import { classifyProxyRegion } from '../proxyRegions'
+import { formatDelay, formatSpeed, formatUptime, getDelayTone } from '../utils'
 import type { ConsoleNavKey, RoutingTabKey } from '../hooks/useAppData'
 import type { RouteMode, SubStatus } from '../types/api'
 import type { useAppController } from '../hooks/useAppController'
@@ -115,6 +117,7 @@ export function AppShell(props: { app: AppController }) {
     shortLabel: string
     icon: (props: IconProps) => ReturnType<typeof GlobeIcon>
     badge?: () => string | undefined
+    updateChip?: () => boolean
     alertTone?: () => 'crimson' | 'emerald' | undefined
   }> = [
     {
@@ -156,9 +159,33 @@ export function AppShell(props: { app: AppController }) {
       label: '系统设置',
       shortLabel: '设置',
       icon: SettingsIcon,
-      alertTone: () => (app().versionInfo().has_update ? 'emerald' : undefined),
+      updateChip: () => Boolean(app().versionInfo().has_update),
     },
   ]
+
+  const currentExitSummary = createMemo(() => {
+    if (!app().status().ready) return null
+    const raw = app().primaryGroup()?.now ?? ''
+    if (!raw) return null
+    const cleaned = cleanNodeDisplay(raw)
+    const fallbackReg = classifyProxyRegion(raw)
+    const regionCode = cleaned.code
+      || (fallbackReg !== 'other' ? fallbackReg.toUpperCase() : null)
+    const proto = compactProtocolLabel(app().nodeProtocols()[raw])
+    const delay = app().delays()[raw]
+    const tone = getDelayTone(delay)
+    const isAuto = (app().status().requested_node_select || app().status().node_select || 'manual') !== 'manual'
+    return {
+      raw,
+      name: cleaned.name,
+      regionCode,
+      proto,
+      protoKey: proto ? proto.toLowerCase() : null,
+      delay,
+      tone,
+      modeLabel: isAuto ? '自动优选' : '手动',
+    }
+  })
 
   const renderGlobalBanners = (): JSX.Element => (
     <>
@@ -215,7 +242,7 @@ export function AppShell(props: { app: AppController }) {
               </div>
               <Show when={app().versionInfo().current}>
                 {(ver) => (
-                  <span class="mono-tag">
+                  <span class="sidebar-version-pill">
                     v{ver().replace(/^v/, '')}
                   </span>
                 )}
@@ -260,6 +287,9 @@ export function AppShell(props: { app: AppController }) {
                             />
                           )}
                         </Show>
+                        <Show when={item.updateChip?.()}>
+                          <span class="sidebar-update-chip">新版本</span>
+                        </Show>
                         <Show when={item.badge?.()}>
                           {(badgeText) => <span class="sidebar-nav-count num">{badgeText()}</span>}
                         </Show>
@@ -271,70 +301,139 @@ export function AppShell(props: { app: AppController }) {
             </nav>
           </div>
 
-          {/* Persistent Engine & Route Mode Dock */}
-          <div class="sidebar-dock" aria-label="运行控制栏">
-            <div class="sidebar-dock-row">
-              <div class="sidebar-status-group">
-                <span class="sidebar-status">
-                  <span class={['status-dot', statusTone()]} aria-hidden="true" />
-                  <strong>{statusText()}</strong>
-                </span>
-                <Show when={app().status().ready && app().status().uptime_secs != null}>
-                  <span class="sidebar-uptime num">{formatUptime(app().status().uptime_secs)}</span>
+          {/* Bottom Control Cluster: Active Exit + Engine Dock */}
+          <div class="sidebar-bottom">
+            <Show when={currentExitSummary()}>
+              {(exit) => (
+                <button
+                  type="button"
+                  class="sidebar-exit-card"
+                  title={`当前默认出口：${exit().name}（点击查看出口选路）`}
+                  onClick={() => app().navigateToNodes('pool')}
+                >
+                  <div class="sidebar-exit-head">
+                    <span class="sidebar-exit-label">
+                      <span class="status-dot cobalt" aria-hidden="true" />
+                      <span>默认出口</span>
+                    </span>
+                    <span class="mono-tag">{exit().modeLabel}</span>
+                  </div>
+                  <div class="sidebar-exit-name-row">
+                    <Show when={exit().regionCode}>
+                      {(code) => <span class="region-pill" data-region={code()}>{code()}</span>}
+                    </Show>
+                    <span class="sidebar-exit-name">{exit().name}</span>
+                  </div>
+                  <div class="sidebar-exit-meta">
+                    <Show when={exit().proto} fallback={<span />}>
+                      {(proto) => (
+                        <span class="proto-badge" data-proto={exit().protoKey || undefined}>
+                          {proto()}
+                        </span>
+                      )}
+                    </Show>
+                    <Show when={exit().delay != null}>
+                      <span
+                        class={[
+                          'latency-text',
+                          'num',
+                          {
+                            fast: exit().tone === 'fast',
+                            medium: exit().tone === 'medium',
+                            slow: exit().tone === 'slow' || exit().tone === 'timeout',
+                          },
+                        ]}
+                      >
+                        {formatDelay(exit().delay)}
+                      </span>
+                    </Show>
+                  </div>
+                </button>
+              )}
+            </Show>
+
+            <div class="sidebar-dock" aria-label="运行控制栏">
+              <div class="sidebar-dock-row">
+                <div class="sidebar-status-group">
+                  <span class="sidebar-status">
+                    <span class={['status-dot', statusTone()]} aria-hidden="true" />
+                    <strong>{statusText()}</strong>
+                  </span>
+                  <Show when={app().status().ready && app().status().uptime_secs != null}>
+                    <span class="sidebar-uptime num">{formatUptime(app().status().uptime_secs)}</span>
+                  </Show>
+                </div>
+
+                <Show
+                  when={app().status().running || app().status().ready}
+                  fallback={
+                    <Button
+                      tone="primary"
+                      size="sm"
+                      icon={<PlayIcon size={ICON.xs} />}
+                      loading={app().pendingActions().has('startService')}
+                      onClick={() => { void app().handleStartService() }}
+                    >
+                      启动
+                    </Button>
+                  }
+                >
+                  <Button
+                    tone="secondary"
+                    size="sm"
+                    icon={<SquareIcon size={ICON.xs} />}
+                    loading={app().pendingActions().has('stopService')}
+                    onClick={() => app().handleOpenStopServiceConfirm()}
+                  >
+                    停止
+                  </Button>
                 </Show>
               </div>
 
-              <Show
-                when={app().status().running || app().status().ready}
-                fallback={
-                  <Button
-                    tone="primary"
-                    size="sm"
-                    icon={<PlayIcon size={ICON.xs} />}
-                    loading={app().pendingActions().has('startService')}
-                    onClick={() => { void app().handleStartService() }}
-                  >
-                    启动
-                  </Button>
-                }
-              >
-                <Button
-                  tone="secondary"
-                  size="sm"
-                  icon={<SquareIcon size={ICON.xs} />}
-                  loading={app().pendingActions().has('stopService')}
-                  onClick={() => app().handleOpenStopServiceConfirm()}
+              <div class="seg-rail full" role="group" aria-label="分流模式切换">
+                <button
+                  type="button"
+                  class={['seg-btn', { active: app().status().route_mode === 'rule' }]}
+                  aria-pressed={app().status().route_mode === 'rule' ? 'true' : 'false'}
+                  disabled={app().pendingActions().has('routeMode')}
+                  onClick={() => switchRouteMode('rule')}
                 >
-                  停止
-                </Button>
-              </Show>
-            </div>
+                  规则分流
+                </button>
+                <button
+                  type="button"
+                  class={['seg-btn', { active: app().status().route_mode === 'global' }]}
+                  aria-pressed={app().status().route_mode === 'global' ? 'true' : 'false'}
+                  disabled={app().pendingActions().has('routeMode')}
+                  onClick={() => switchRouteMode('global')}
+                >
+                  全局代理
+                </button>
+              </div>
 
-            <div class="seg-rail full" role="group" aria-label="分流模式切换">
-              <button
-                type="button"
-                class={['seg-btn', { active: app().status().route_mode === 'rule' }]}
-                aria-pressed={app().status().route_mode === 'rule' ? 'true' : 'false'}
-                disabled={app().pendingActions().has('routeMode')}
-                onClick={() => switchRouteMode('rule')}
-              >
-                规则分流
-              </button>
-              <button
-                type="button"
-                class={['seg-btn', { active: app().status().route_mode === 'global' }]}
-                aria-pressed={app().status().route_mode === 'global' ? 'true' : 'false'}
-                disabled={app().pendingActions().has('routeMode')}
-                onClick={() => switchRouteMode('global')}
-              >
-                全局代理
-              </button>
-            </div>
-
-            <div class="sidebar-dock-foot">
-              <div class="sidebar-speed num" aria-label="实时速率">
-                <span>↓ {formatSpeed(app().traffic().down ?? 0)}</span>
-                <span>↑ {formatSpeed(app().traffic().up ?? 0)}</span>
+              <div class="sidebar-dock-foot">
+                <div class="sidebar-speed num" aria-label="实时速率">
+                  <span
+                    class={[
+                      'sidebar-speed-item',
+                      'down',
+                      (app().traffic().down ?? 0) > 0 ? 'active' : 'zero',
+                    ]}
+                  >
+                    <span class="sidebar-speed-arrow" aria-hidden="true">↓</span>
+                    <span>{formatSpeed(app().traffic().down ?? 0)}</span>
+                  </span>
+                  <span
+                    class={[
+                      'sidebar-speed-item',
+                      'up',
+                      (app().traffic().up ?? 0) > 0 ? 'active' : 'zero',
+                    ]}
+                  >
+                    <span class="sidebar-speed-arrow" aria-hidden="true">↑</span>
+                    <span>{formatSpeed(app().traffic().up ?? 0)}</span>
+                  </span>
+                </div>
               </div>
             </div>
           </div>
