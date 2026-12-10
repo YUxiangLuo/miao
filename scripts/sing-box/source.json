@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/SagerNet/sing-box.git",
-  "revision": "64417bc8e802367a2fb25edaddf6dee06bbed29c",
+  "revision": "bbfdc9d5c06c8ac4223f8331de6e0e36f48072a1",
   "go_version": "1.27.4",
-  "version": "1.15.0-alpha.15+harbor.18.64417bc8",
+  "version": "1.15.0-alpha.18+harbor.19.bbfdc9d5",
   "profile": "harbor-client-v4",
   "build_tags": ["with_quic", "with_clash_api", "with_utls"],
   "inbounds": ["mixed", "tun"],
