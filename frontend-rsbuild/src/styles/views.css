@@ -288,18 +288,6 @@
   box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.14), 0 4px 12px -4px rgba(37, 99, 235, 0.2);
 }
 
-.node-card.selected::before {
-  content: "";
-  position: absolute;
-  left: -1px;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background-color: var(--color-primary);
-  pointer-events: none;
-}
-
 .node-card.timeout:not(.selected) {
   background-color: #f9fafc;
   border-color: var(--color-border-subtle);

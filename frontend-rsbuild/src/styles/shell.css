@@ -263,17 +263,6 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   box-shadow: 0 1px 3px rgba(37, 99, 235, 0.08), 0 1px 1px rgba(15, 23, 42, 0.03);
 }
 
-.sidebar-nav-item.active::before {
-  content: "";
-  position: absolute;
-  left: -1px;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background-color: var(--color-primary);
-}
-
 .sidebar-nav-main {
   display: inline-flex;
   align-items: center;
