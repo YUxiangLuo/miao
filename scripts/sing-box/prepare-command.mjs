@@ -41,6 +41,6 @@ replaceExactlyOnce('cmd_run.go',
   '\t\toptions, err = readConfigAndMerge()',
   '\t\toptionsList, activation, err = readHarborConfig()\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\toptions, err = mergeOptionsList(optionsList)')
 
-for (const name of ['harbor_context_test.go', 'harbor_registry_test.go', 'harbor_config_test.go', 'harbor_shadowsocks_test.go', 'harbor_activation_test.go', 'harbor_activation_unix_test.go']) {
+for (const name of ['harbor_context_test.go', 'harbor_registry_test.go', 'harbor_config_test.go', 'harbor_activation_test.go', 'harbor_activation_unix_test.go']) {
   copyFileSync(fileURLToPath(new URL(`./tests/${name}`, import.meta.url)), join(target, name))
 }

@@ -119,22 +119,6 @@ if [[ "$build_rules" == true ]]; then
   GOOS="$host_goos" GOARCH="$host_goarch" "${go_command[@]}" build "${build_flags[@]}" -o "$(native_path "$host_bin")" ./cmd/sing-box
 fi
 
-# Patch a private dependency copy, never the shared Go module cache. Keep the
-# replacement relative so temporary checkout paths do not enter build metadata.
-echo "==> Applying Shadowsocks AEAD half-close fix..."
-ss_module=github.com/sagernet/sing-shadowsocks2
-ss_version=$("${go_command[@]}" list -mod=readonly -m -f '{{.Version}}{{if .Replace}} replaced{{end}}' "$ss_module")
-if [[ "$ss_version" != v0.2.2-0.20261130040933-46f0d2cda3d6 ]]; then
-  echo "Shadowsocks dependency changed; review shadowsocks2-halfclose.patch" >&2
-  exit 1
-fi
-ss_dir=$("${go_command[@]}" list -mod=readonly -m -f '{{.Dir}}' "$ss_module")
-cp -R "$ss_dir" harbor-shadowsocks2
-chmod -R u+w harbor-shadowsocks2
-git apply --check --directory=harbor-shadowsocks2 "$KERNEL_DIR/shadowsocks2-halfclose.patch"
-git apply --directory=harbor-shadowsocks2 "$KERNEL_DIR/shadowsocks2-halfclose.patch"
-"${go_command[@]}" mod edit "-replace=$ss_module@$ss_version=./harbor-shadowsocks2"
-
 echo "==> Applying Harbor client profile..."
 git apply --check "$KERNEL_DIR/client.patch"
 git apply "$KERNEL_DIR/client.patch"

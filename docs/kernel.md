@@ -24,7 +24,6 @@
 
 - **激活回执（[harbor_activation.go](../scripts/sing-box/harbor_activation.go)）**：父进程在启动或 Unix SIGHUP 前写入唯一请求 ID 与配置 SHA-256；内核在读配置前捕获请求，校验实际读取字节，并仅在实例 `Start()` 成功后原子发布带 PID 的回执。控制面须同时校验回执、进程存活与 TUN/Clash 健康。回归见 [harbor_activation_test.go](../scripts/sing-box/tests/harbor_activation_test.go) 与 [harbor_activation_unix_test.go](../scripts/sing-box/tests/harbor_activation_unix_test.go)。
 - **Context 隔离回归（[harbor_context_test.go](../scripts/sing-box/tests/harbor_context_test.go)）**：验证上游 `create` / `check` 均通过 `service.ExtendContext(globalCtx)` 隔离可变注册表，避免 SIGHUP 重载串用 manager。
-- **Shadowsocks 半关闭（[shadowsocks2-halfclose.patch](../scripts/sing-box/shadowsocks2-halfclose.patch)）**：为经典 AEAD 与 AEAD-2022 客户端补齐 `CloseWrite`（必要时先发加密目标地址再关底层写端，保留响应读端；不支持半关闭的底层传输回退完整关闭）。回归见 [harbor_shadowsocks_test.go](../scripts/sing-box/tests/harbor_shadowsocks_test.go)。构建脚本在临时目录用相对 `replace` 对固定的 `sing-shadowsocks2` 版本打补丁（[kernel.sh](../scripts/lib/kernel.sh) 严格校验版本，不污染共享 Go 缓存）。
 
 ## 构建与嵌入
 
