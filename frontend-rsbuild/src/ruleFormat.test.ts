@@ -50,13 +50,16 @@ describe('ruleFormat', () => {
     expect(ruleTargetLabel(undefined)).toBe('未知')
   })
 
-  it('assigns a badge tone to every whitelisted field', () => {
+  it('assigns a status-free cold category tone to every whitelisted field', () => {
     const tones = RULE_FIELD_OPTIONS.map((option) => ruleFieldTone(option.value))
-    // 每个白名单字段都有具名色调，分类 chip 不用红/绿（绿专属直连），同族字段同色
-    tones.forEach((tone) => expect(['info', 'warning', 'accent', 'neutral']).toContain(tone))
+    // 严格限定在无状态冷色子集，绝不借用红/琥珀/绿/主蓝状态色
+    tones.forEach((tone) => expect(['indigo', 'sky', 'violet', 'teal', 'slate']).toContain(tone))
     expect(ruleFieldTone('domain')).toBe(ruleFieldTone('domain_suffix'))
+    expect(ruleFieldTone('ip_cidr')).toBe(ruleFieldTone('source_ip_cidr'))
     expect(ruleFieldTone('process_name')).toBe(ruleFieldTone('process_path'))
-    expect(ruleFieldTone('unknown-field')).toBe('neutral')
+    expect(ruleFieldTone('port')).toBe(ruleFieldTone('protocol'))
+    expect(ruleFieldTone('unknown-field')).toBe('slate')
+    expect(ruleFieldTone(undefined)).toBe('slate')
   })
 
 

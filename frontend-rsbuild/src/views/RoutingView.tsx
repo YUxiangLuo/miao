@@ -10,7 +10,7 @@ import { formatDelay, formatSpeed } from '../utils'
 import { buildTerminalRows, isSingleSeatRule, type TerminalRow } from '../domain/terminals'
 import { buildAccessPortRows, suggestNextAccessPort, type AccessPortRow } from '../domain/accessPorts'
 import { RULE_PRESETS, type RulePreset } from '../domain/rulePresets'
-import { PROTOCOL_OPTIONS, ruleFieldLabel, ruleFieldOptions } from '../ruleFormat'
+import { PROTOCOL_OPTIONS, ruleFieldLabel, ruleFieldOptions, ruleFieldTone } from '../ruleFormat'
 import type { RoutingTabKey } from '../hooks/useAppData'
 import type { RuleInfo, TerminalAssignMode } from '../types/api'
 import type { useAppController } from '../hooks/useAppController'
@@ -49,15 +49,6 @@ function deviceDotTone(row: TerminalRow): 'emerald' | 'cobalt' | 'amber' | 'crim
   if (row.mode === 'block_overseas') return 'amber'
   if (row.mode === 'direct') return 'muted'
   return 'cobalt'
-}
-
-function ruleFieldTone(field: string | undefined): 'indigo' | 'sky' | 'violet' | 'teal' | undefined {
-  if (!field) return undefined
-  if (field.includes('domain')) return 'indigo'
-  if (field.includes('ip_cidr')) return 'sky'
-  if (field.includes('process') || field.includes('package')) return 'violet'
-  if (field.includes('port') || field === 'protocol') return 'teal'
-  return undefined
 }
 
 function describeRuleTarget(rule: RuleInfo): {

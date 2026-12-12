@@ -4,7 +4,7 @@ import { useDialog } from '../hooks/useDialog'
 import { fetchJson } from '../hooks/request'
 import { usePresence } from '../motion'
 import { Button } from './ui'
-import { maskSubscription, protocolTone } from '../utils'
+import { maskSubscription } from '../utils'
 import type { ApiResponse, SubNodeInfo, SubNodesInfo, SubStatus } from '../types/api'
 import { RssIcon, XIcon } from './icons'
 
@@ -199,7 +199,9 @@ export function SubDetailModal(props: SubDetailModalProps) {
                             <div class="list-row-title" title={node().name}>{node().name}</div>
                             <div class="list-row-meta num">{node().server}:{node().server_port}</div>
                           </div>
-                          <span class={['badge', protocolTone(node().node_type)]}>{node().node_type}</span>
+                          <span class="proto-badge" data-proto={node().node_type.toLowerCase()}>
+                            {node().node_type}
+                          </span>
                           <button
                             type="button"
                             role="switch"

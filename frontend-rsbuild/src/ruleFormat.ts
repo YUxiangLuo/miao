@@ -1,7 +1,7 @@
 // 自定义规则的字段/目标选项与展示格式化
 // 与后端 src/validation.rs 的白名单保持一致
 import type { RuleInfo } from './types/api'
-import type { BadgeTone } from './utils'
+import type { CategoryTone } from './utils'
 
 export interface RuleFieldOption {
   value: string
@@ -64,23 +64,30 @@ export function ruleFieldLabel(field: string): string {
   return RULE_FIELD_OPTIONS.find((option) => option.value === field)?.label || field
 }
 
-// 规则字段 chip 色调（.badge 变体之一）：按字段族着色，与节点协议 chip 同体系；
-// 不用红/绿（danger 保留给警示语义，success 专属直连）
-const RULE_FIELD_TONES: Record<string, BadgeTone> = {
-  domain: 'info',
-  domain_suffix: 'info',
-  domain_keyword: 'info',
-  ip_cidr: 'neutral',
-  source_ip_cidr: 'neutral',
-  port: 'warning',
-  port_range: 'warning',
-  protocol: 'neutral',
-  process_name: 'accent',
-  process_path: 'accent',
+// 规则字段 chip 色调（.mono-tag 变体）：严格使用无状态冷色分类子集，
+// 绝不借用红/琥珀/绿/主蓝状态通道
+const RULE_FIELD_TONES: Record<string, CategoryTone> = {
+  domain: 'indigo',
+  domain_suffix: 'indigo',
+  domain_keyword: 'indigo',
+  ip_cidr: 'sky',
+  source_ip_cidr: 'sky',
+  process_name: 'violet',
+  process_path: 'violet',
+  package_name: 'violet',
+  port: 'teal',
+  port_range: 'teal',
+  protocol: 'teal',
 }
 
-export function ruleFieldTone(field: string): BadgeTone {
-  return RULE_FIELD_TONES[field] || 'neutral'
+export function ruleFieldTone(field: string | undefined): CategoryTone {
+  if (!field) return 'slate'
+  if (RULE_FIELD_TONES[field]) return RULE_FIELD_TONES[field]
+  if (field.includes('domain')) return 'indigo'
+  if (field.includes('ip_cidr')) return 'sky'
+  if (field.includes('process') || field.includes('package')) return 'violet'
+  if (field.includes('port') || field === 'protocol') return 'teal'
+  return 'slate'
 }
 
 export function ruleTargetLabel(target: string | null | undefined): string {

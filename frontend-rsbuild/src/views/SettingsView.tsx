@@ -140,7 +140,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
         <div class="settings-row-stack">
           <div class="settings-row-top">
             <div class="settings-row-lead">
-              <span class="feature-icon-badge emerald" aria-hidden="true">
+              <span class="feature-icon-badge teal" aria-hidden="true">
                 <ShieldCheckIcon size={16} />
               </span>
               <div class="row-main">

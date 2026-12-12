@@ -225,6 +225,12 @@
   color: var(--color-sky);
 }
 
+.feature-icon-badge.teal {
+  background-color: var(--color-teal-soft);
+  border-color: var(--color-teal-border);
+  color: var(--color-teal);
+}
+
 .feature-icon-badge.amber {
   background-color: var(--color-warning-soft);
   border-color: var(--color-warning-border);
@@ -607,6 +613,7 @@
   color: var(--color-warning);
 }
 
+/* Category Tag Primitive (neutral default + status-free cold hues only) */
 .mono-tag {
   display: inline-flex;
   align-items: center;
@@ -625,17 +632,10 @@
   flex-shrink: 0;
 }
 
-.mono-tag.emerald {
-  background-color: var(--color-success-soft);
-  border-color: var(--color-success-border);
-  color: var(--color-success);
-}
-
-.mono-tag.cobalt,
-.mono-tag.primary {
-  background-color: var(--color-primary-soft);
-  border-color: var(--color-primary-border);
-  color: var(--color-primary);
+.mono-tag.slate {
+  background-color: var(--color-surface-subtle);
+  border-color: var(--color-border-subtle);
+  color: var(--color-muted-foreground);
 }
 
 .mono-tag.indigo {
@@ -662,99 +662,24 @@
   color: var(--color-sky);
 }
 
-.mono-tag.orange {
-  background-color: var(--color-orange-soft);
-  border-color: var(--color-orange-border);
-  color: var(--color-orange);
-}
-
-.mono-tag.rose {
-  background-color: var(--color-rose-soft);
-  border-color: var(--color-rose-border);
-  color: var(--color-rose);
-}
-
-.mono-tag.amber {
-  background-color: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
-  color: var(--color-warning);
-}
-
-.mono-tag.crimson {
-  background-color: var(--color-destructive-soft);
-  border-color: var(--color-destructive-border);
-  color: var(--color-destructive);
-}
-
-/* Categorical Protocol Badges */
+/* Spec / Meta Primitive: Protocol Label (ultra-light neutral hairline chip, status-free) */
 .proto-badge {
   display: inline-flex;
   align-items: center;
   height: 19px;
   padding: 0 6px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface-subtle);
-  color: var(--color-muted-foreground);
+  border: 1px solid var(--color-meta-border);
+  background-color: var(--color-meta-bg);
+  color: var(--color-meta-foreground);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1;
   flex-shrink: 0;
 }
 
-.proto-badge[data-proto="vless"] {
-  background-color: var(--color-indigo-soft);
-  border-color: var(--color-indigo-border);
-  color: var(--color-indigo);
-}
-
-.proto-badge[data-proto="anytls"] {
-  background-color: var(--color-violet-soft);
-  border-color: var(--color-violet-border);
-  color: var(--color-violet);
-}
-
-.proto-badge[data-proto="hy2"],
-.proto-badge[data-proto="hysteria2"] {
-  background-color: var(--color-orange-soft);
-  border-color: var(--color-orange-border);
-  color: var(--color-orange);
-}
-
-.proto-badge[data-proto="tuic"] {
-  background-color: var(--color-teal-soft);
-  border-color: var(--color-teal-border);
-  color: var(--color-teal);
-}
-
-.proto-badge[data-proto="ss"],
-.proto-badge[data-proto="shadowsocks"] {
-  background-color: var(--color-sky-soft);
-  border-color: var(--color-sky-border);
-  color: var(--color-sky);
-}
-
-.proto-badge[data-proto="trojan"] {
-  background-color: var(--color-rose-soft);
-  border-color: var(--color-rose-border);
-  color: var(--color-rose);
-}
-
-.proto-badge[data-proto="vmess"] {
-  background-color: var(--color-sky-soft);
-  border-color: var(--color-sky-border);
-  color: var(--color-sky);
-}
-
-.proto-badge[data-proto="socks"],
-.proto-badge[data-proto="socks5"] {
-  background-color: var(--color-success-soft);
-  border-color: var(--color-success-border);
-  color: var(--color-success);
-}
-
-/* Categorical Region Code Pills */
+/* Anchor Chip Primitive: Region Code (high-contrast zero-chroma slate anchor, status-free) */
 .region-pill {
   display: inline-flex;
   align-items: center;
@@ -763,9 +688,9 @@
   height: 20px;
   padding: 0 5px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface-hover);
-  color: var(--color-muted-foreground);
+  border: 1px solid var(--color-anchor-border);
+  background-color: var(--color-anchor-soft);
+  color: var(--color-anchor);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: 650;
@@ -774,52 +699,13 @@
   flex-shrink: 0;
 }
 
-.region-pill[data-region="HK"] {
-  background-color: var(--color-rose-soft);
-  border-color: var(--color-rose-border);
-  color: var(--color-rose);
-}
-
-.region-pill[data-region="TW"] {
-  background-color: var(--color-sky-soft);
-  border-color: var(--color-sky-border);
-  color: var(--color-sky);
-}
-
-.region-pill[data-region="JP"] {
-  background-color: var(--color-indigo-soft);
-  border-color: var(--color-indigo-border);
-  color: var(--color-indigo);
-}
-
-.region-pill[data-region="SG"] {
-  background-color: var(--color-success-soft);
-  border-color: var(--color-success-border);
-  color: var(--color-success);
-}
-
-.region-pill[data-region="US"] {
-  background-color: var(--color-primary-soft);
-  border-color: var(--color-primary-border);
-  color: var(--color-primary);
-}
-
-.region-pill[data-region="EU"],
-.region-pill[data-region="GB"],
-.region-pill[data-region="DE"],
-.region-pill[data-region="FR"],
-.region-pill[data-region="NL"] {
-  background-color: var(--color-violet-soft);
-  border-color: var(--color-violet-border);
-  color: var(--color-violet);
-}
-
-.region-pill[data-region="KR"],
-.region-pill[data-region="AU"],
-.region-pill[data-region="CA"] {
-  background-color: var(--color-teal-soft);
-  border-color: var(--color-teal-border);
-  color: var(--color-teal);
+.badge .region-pill {
+  height: 17px;
+  min-width: 22px;
+  padding: 0 4px;
+  background-color: rgba(255, 255, 255, 0.82);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: var(--color-anchor);
 }
 
 .kbd-chip {
@@ -1360,6 +1246,11 @@
   color: var(--color-primary);
 }
 
+.picker-option.selected .region-pill {
+  background-color: var(--color-surface);
+  border-color: var(--color-anchor-border);
+}
+
 .picker-empty {
   padding: 16px 8px;
   text-align: center;
@@ -1477,6 +1368,13 @@
   background-color: var(--color-surface);
   border-color: var(--color-primary-border);
   color: var(--color-primary);
+}
+
+.cmd-item:hover .region-pill,
+.cmd-item.active .region-pill,
+.cmd-item[aria-selected="true"] .region-pill {
+  background-color: var(--color-surface);
+  border-color: var(--color-anchor-border);
 }
 
 .cmd-empty {

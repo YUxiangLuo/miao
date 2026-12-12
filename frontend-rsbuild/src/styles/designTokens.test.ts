@@ -48,6 +48,43 @@ function contrastRatio(fgHex: string, bgHex: string): number {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
+function hexToHueDegrees(hex: string): number {
+  const [r8, g8, b8] = hexToRgb(hex)
+  const r = r8 / 255
+  const g = g8 / 255
+  const b = b8 / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const delta = max - min
+  if (delta === 0) return 0
+  let h = 0
+  if (max === r) h = ((g - b) / delta) % 6
+  else if (max === g) h = (b - r) / delta + 2
+  else h = (r - g) / delta + 4
+  const deg = h * 60
+  return deg < 0 ? deg + 360 : deg
+}
+
+function hueDistance(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 360
+  return diff > 180 ? 360 - diff : diff
+}
+
+function extractCssRuleBlocks(css: string): Array<{ selector: string; body: string }> {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const blocks: Array<{ selector: string; body: string }> = []
+  const ruleRe = /([^{}@]+)\{([^{}]*)\}/g
+  let match: RegExpExecArray | null
+  while ((match = ruleRe.exec(stripped)) !== null) {
+    const selector = match[1].trim()
+    const body = match[2].trim()
+    if (selector && body) {
+      blocks.push({ selector, body })
+    }
+  }
+  return blocks
+}
+
 describe('Harbor Industrial Light Design System Contracts', () => {
   const themeCss = readFileSync(resolve(STYLES_DIR, 'theme.css'), 'utf8')
   const tokens = parseRootTokens(themeCss)
@@ -85,7 +122,7 @@ describe('Harbor Industrial Light Design System Contracts', () => {
       }
     }
 
-    // Semantic foregrounds on standard surfaces and their matching soft tinted surfaces
+    // Semantic, anchor, meta & cold-categorical foregrounds on surfaces and matching soft tints
     const semanticPairs: ReadonlyArray<[string, string]> = [
       ['--color-primary', '--color-surface'],
       ['--color-primary', '--color-canvas'],
@@ -98,12 +135,82 @@ describe('Harbor Industrial Light Design System Contracts', () => {
       ['--color-destructive', '--color-surface'],
       ['--color-destructive', '--color-destructive-soft'],
       ['--color-destructive-foreground', '--color-destructive'],
+      ['--color-anchor', '--color-surface'],
+      ['--color-anchor', '--color-anchor-soft'],
+      ['--color-meta-foreground', '--color-meta-bg'],
+      ['--color-meta-foreground', '--color-surface'],
+      ['--color-meta-foreground', '--color-surface-subtle'],
+      ['--color-indigo', '--color-surface'],
+      ['--color-indigo', '--color-indigo-soft'],
+      ['--color-violet', '--color-surface'],
+      ['--color-violet', '--color-violet-soft'],
+      ['--color-teal', '--color-surface'],
+      ['--color-teal', '--color-teal-soft'],
+      ['--color-sky', '--color-surface'],
+      ['--color-sky', '--color-sky-soft'],
     ]
 
     for (const [fgKey, bgKey] of semanticPairs) {
       const ratio = contrastRatio(tokens[fgKey], tokens[bgKey])
       expect(ratio).toBeGreaterThanOrEqual(4.5)
     }
+  })
+
+  it('enforces orthogonal color channels and blocks traffic-light status hues from static metadata primitives', () => {
+    // 1. Pseudo-categorical warm/red tokens (--color-rose*, --color-orange*) are banned at token root
+    for (const tokenName of Object.keys(tokens)) {
+      expect(tokenName).not.toMatch(/^--color-(rose|orange)(?:-|$)/)
+    }
+
+    // 2. Every cold categorical hue stays >= 30deg away from traffic-light status hues (red/amber/green)
+    const statusHues = [
+      tokens['--color-destructive'],
+      tokens['--color-warning'],
+      tokens['--color-success'],
+    ].map(hexToHueDegrees)
+
+    const categoricalTokens = [
+      '--color-indigo',
+      '--color-violet',
+      '--color-teal',
+      '--color-sky',
+    ] as const
+
+    for (const key of categoricalTokens) {
+      const catHue = hexToHueDegrees(tokens[key])
+      for (const statusHue of statusHues) {
+        expect(hueDistance(catHue, statusHue)).toBeGreaterThanOrEqual(30)
+      }
+    }
+
+    // 3. Static metadata & anchor primitives never reference status/primary/warm-red tokens
+    const forbiddenTokenRe = /var\(--color-(success|warning|destructive|primary|rose|orange)(?:-[a-z-]+)?\)/i
+    const staticPrimitiveRe = /(?:^|[\s>+~,])\.(region-pill|node-region-code|proto-badge|node-meta-mult|mono-tag)(?=$|[\s.:[>+~,])(?!\s*\))/
+    const forbiddenVariantRe = /\.mono-tag\.(emerald|amber|crimson|cobalt|primary|orange|rose)\b/
+    const perValueColorRe = /\.(region-pill\[data-region=|proto-badge\[data-proto=)/
+
+    for (const file of ['components.css', 'views.css'] as const) {
+      const css = readFileSync(resolve(STYLES_DIR, file), 'utf8')
+      expect(css).not.toMatch(forbiddenVariantRe)
+      expect(css).not.toMatch(perValueColorRe)
+
+      for (const { selector, body } of extractCssRuleBlocks(css)) {
+        // Ignore negation filters like :not(.region-pill)
+        const cleanedSelector = selector.replace(/:not\([^)]*\)/g, '')
+        if (!staticPrimitiveRe.test(cleanedSelector)) continue
+        expect(
+          body,
+          `${file} rule "${selector}" must not borrow status/primary color tokens`,
+        ).not.toMatch(forbiddenTokenRe)
+      }
+    }
+
+    // 4. Unbranded site letter avatars consume status-free tokens rather than hardcoded hex palettes
+    const connectionUi = readFileSync(resolve(process.cwd(), 'src/components/connectionUi.tsx'), 'utf8')
+    const paletteBlock = /const LETTER_PALETTES[\s\S]*?\]/.exec(connectionUi)?.[0] ?? ''
+    expect(paletteBlock).toBeTruthy()
+    expect(paletteBlock).not.toMatch(/#[0-9a-f]{3,6}/i)
+    expect(paletteBlock).not.toMatch(forbiddenTokenRe)
   })
 
   it('satisfies WCAG 1.4.11 (>= 3.0:1) contrast for strong control boundaries and focus rings', () => {

@@ -247,28 +247,11 @@ export function formatDelayTime(timestamp?: number): string {
   return `测于 ${new Date(timestamp).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}`
 }
 
-// 协议 chip 色调（.badge 变体之一）：常见协议显式映射，
-// 未知协议按名称哈希到色调之一——同一协议永远同色。
-// 分类 chip 不用红/绿：danger 保留给错误/拦截等警示语义，success 专属直连
-export type BadgeTone = 'accent' | 'info' | 'success' | 'warning' | 'neutral' | 'danger'
-
-const PROTOCOL_TONES: Record<string, BadgeTone> = {
-  hysteria2: 'accent',
-  hysteria: 'accent',
-  anytls: 'info',
-  vless: 'neutral',
-  vmess: 'warning',
-  trojan: 'neutral',
-}
-const PROTOCOL_TONE_FALLBACKS: BadgeTone[] = ['info', 'warning', 'accent']
-
-export function protocolTone(protocol: string | null | undefined): BadgeTone {
-  const key = (protocol || '').toLowerCase()
-  if (PROTOCOL_TONES[key]) return PROTOCOL_TONES[key]
-  let hash = 0
-  for (const ch of key) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
-  return PROTOCOL_TONE_FALLBACKS[hash % PROTOCOL_TONE_FALLBACKS.length]
-}
+// 色彩通道类型契约：状态语义与静态分类严格隔离
+// - StatusTone 仅用于运行状态、延迟健康度、路由动作与告警
+// - CategoryTone 仅限无状态冷色子集，严禁借用红/琥珀/绿/主蓝
+export type StatusTone = 'primary' | 'success' | 'warning' | 'destructive' | 'neutral'
+export type CategoryTone = 'indigo' | 'violet' | 'sky' | 'teal' | 'slate'
 
 export function maskSubscription(url: string): string {
   try {

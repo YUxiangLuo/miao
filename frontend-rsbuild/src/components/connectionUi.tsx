@@ -1,15 +1,13 @@
 import { Show, createMemo } from 'solid-js'
 import { iconForDomain, mainDomain } from './siteIcons'
 
+// Status-free cold categorical & neutral anchor tokens only (never borrow red/amber/green/primary)
 const LETTER_PALETTES: ReadonlyArray<{ background: string; color: string; border: string }> = [
-  { background: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' },
-  { background: '#eef2ff', color: '#4338ca', border: '#c7d2fe' },
-  { background: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' },
-  { background: '#ecfdf3', color: '#15803d', border: '#bbf7d0' },
-  { background: '#f0fdfa', color: '#0f766e', border: '#99f6e4' },
-  { background: '#f0f9ff', color: '#0369a1', border: '#bae6fd' },
-  { background: '#fff7ed', color: '#c2410c', border: '#fed7aa' },
-  { background: '#fff1f2', color: '#be123c', border: '#fecdd3' },
+  { background: 'var(--color-indigo-soft)', color: 'var(--color-indigo)', border: 'var(--color-indigo-border)' },
+  { background: 'var(--color-violet-soft)', color: 'var(--color-violet)', border: 'var(--color-violet-border)' },
+  { background: 'var(--color-sky-soft)', color: 'var(--color-sky)', border: 'var(--color-sky-border)' },
+  { background: 'var(--color-teal-soft)', color: 'var(--color-teal)', border: 'var(--color-teal-border)' },
+  { background: 'var(--color-anchor-soft)', color: 'var(--color-anchor)', border: 'var(--color-anchor-border)' },
 ]
 
 function hashDomainPalette(domain: string) {

@@ -1,5 +1,6 @@
 /* Harbor Precision Light Design System & Motion Tokens
- * Layered cool-slate surfaces, tactile soft-shadow controls, semantic protocol/region accents,
+ * Layered cool-slate surfaces, tactile soft-shadow controls, orthogonal color channels
+ * (neutral anchor/meta, cobalt interactive focus, traffic-light status, cold categorical),
  * minimum 12px font-size, and WCAG 2.1 AA >= 4.5:1 foreground contrast across all surfaces.
  */
 
@@ -42,11 +43,20 @@
   --color-subtle-foreground: #5b6778;
   --color-faint-foreground: #8895a7;
 
+  /* Static Anchor & Passive Metadata Primitives (Zero-Chroma Neutral Hierarchy) */
+  --color-anchor: #1e293b;
+  --color-anchor-soft: #eaeff5;
+  --color-anchor-border: #d5dde8;
+
+  --color-meta-bg: #ffffff;
+  --color-meta-border: #dfe6ef;
+  --color-meta-foreground: #526072;
+
   /* Accessible Focus Indicator (5.17:1 on white, 4.69:1 on canvas) */
   --color-focus-ring: #2563eb;
   --focus-ring-halo: rgba(37, 99, 235, 0.22);
 
-  /* Primary Accent — Precision Cobalt Blue */
+  /* Primary Accent — Precision Cobalt Blue (Interactive Focus & Active Selection Only) */
   --color-primary: #2563eb;
   --color-primary-hover: #1d4ed8;
   --color-primary-active: #1e40af;
@@ -59,7 +69,7 @@
   --color-secondary-hover: #dde4ee;
   --color-secondary-foreground: #0f172a;
 
-  /* Symmetric Semantic Status Colors (all pass WCAG 2.1 AA >= 4.5:1) */
+  /* Semantic Status Colors (Traffic-Light Reserved Hues — Health, Latency, Routing & Alerts Only) */
   --color-success: #15803d;
   --color-success-dot: #16a34a;
   --color-success-foreground: #ffffff;
@@ -83,7 +93,7 @@
   --color-info-soft: #eff6ff;
   --color-info-border: #bfdbfe;
 
-  /* Extended Categorical Accents (Protocols, Regions, Icons & Avatars) */
+  /* Status-Free Categorical Accents (Cold Hues Strictly Disjoint from Traffic-Light Status Zone) */
   --color-indigo: #4338ca;
   --color-indigo-soft: #eef2ff;
   --color-indigo-border: #c7d2fe;
@@ -99,14 +109,6 @@
   --color-sky: #0369a1;
   --color-sky-soft: #f0f9ff;
   --color-sky-border: #bae6fd;
-
-  --color-orange: #c2410c;
-  --color-orange-soft: #fff7ed;
-  --color-orange-border: #fed7aa;
-
-  --color-rose: #be123c;
-  --color-rose-soft: #fff1f2;
-  --color-rose-border: #fecdd3;
 
   /* Geometry */
   --radius-sm: 5px;
