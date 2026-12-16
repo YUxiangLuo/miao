@@ -129,10 +129,8 @@ export function buildTerminalRows(input: {
   }
 
   return rows.sort((a, b) => (
-    Number(b.failClosed) - Number(a.failClosed)
-    || (b.downloadSpeed + b.uploadSpeed) - (a.downloadSpeed + a.uploadSpeed)
-    || Number(b.connectionCount > 0) - Number(a.connectionCount > 0)
-    || ipv4SortKey(a.ip) - ipv4SortKey(b.ip)
+    ipv4SortKey(a.ip) - ipv4SortKey(b.ip)
+    || a.ip.localeCompare(b.ip)
   ))
 }
 

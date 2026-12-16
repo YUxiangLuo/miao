@@ -67,17 +67,65 @@ describe('Harbor domain models', () => {
     expect(rows[0].target).toBe('us-node-1')
     expect(rows[0].failClosed).toBe(true)
 
-    // Unregistered active IP sorts ahead of offline devices and falls back cleanly to its raw IPv4 address
-    expect(rows[1].ip).toBe('192.168.8.250')
-    expect(rows[1].displayName).toBe('192.168.8.250')
-    expect(rows[1].mode).toBe('pool')
-    expect(terminalModeLabel(rows[1].mode)).toBe('默认代理')
+    // Stable numeric IPv4 order: offline device keeps its IP position ahead of higher-IP active devices
+    expect(rows[1].ip).toBe('192.168.8.214')
+    expect(rows[1].displayName).toBe('NAS-01')
+    expect(rows[1].mode).toBe('block_overseas')
+    expect(rows[1].failClosed).toBe(false)
+    expect(terminalModeLabel(rows[1].mode)).toBe('禁止走代理')
 
-    expect(rows[2].ip).toBe('192.168.8.214')
-    expect(rows[2].displayName).toBe('NAS-01')
-    expect(rows[2].mode).toBe('block_overseas')
-    expect(rows[2].failClosed).toBe(false)
-    expect(terminalModeLabel(rows[2].mode)).toBe('禁止走代理')
+    // Unregistered active IP falls back cleanly to its raw IPv4 address
+    expect(rows[2].ip).toBe('192.168.8.250')
+    expect(rows[2].displayName).toBe('192.168.8.250')
+    expect(rows[2].mode).toBe('pool')
+    expect(terminalModeLabel(rows[2].mode)).toBe('默认代理')
+  })
+
+  it('keeps LAN devices strictly sorted by numeric IPv4 regardless of live traffic or fail-closed changes', () => {
+    const terminals = [
+      { ip: '192.168.8.241', mac: '00:e0:1a:b1:51:78' },
+      { ip: '192.168.8.9', dhcp_hostname: 'ROUTER-AP', mac: '00:11:22:33:44:55' },
+      { ip: '192.168.8.102', dhcp_hostname: 'PC-QT', mac: 'c8:3d:d4:7f:b6:5d' },
+      { ip: '192.168.2.13' },
+      { ip: '192.168.8.101', dhcp_hostname: 'WQ', mac: '00:e0:4f:1b:19:8e' },
+    ]
+    const rules = [
+      ruleMock({
+        index: 0,
+        field: 'source_ip_cidr',
+        value: '192.168.8.241/32',
+        target: 'missing-node',
+        skipped: true,
+      }),
+    ]
+
+    const idleRows = buildTerminalRows({ terminals, rules, connections: [] })
+    const busyRows = buildTerminalRows({
+      terminals,
+      rules,
+      connections: [
+        {
+          ...connectionMock({ id: 'fast', metadata: { host: 'example.com', sourceIP: '192.168.8.102' } }),
+          uploadSpeed: 50_000,
+          downloadSpeed: 900_000,
+        },
+        {
+          ...connectionMock({ id: 'slow', metadata: { host: 'example.org', sourceIP: '192.168.8.241' } }),
+          uploadSpeed: 100,
+          downloadSpeed: 200,
+        },
+      ],
+    })
+
+    const expectedOrder = [
+      '192.168.2.13',
+      '192.168.8.9',
+      '192.168.8.101',
+      '192.168.8.102',
+      '192.168.8.241',
+    ]
+    expect(idleRows.map((row) => row.ip)).toEqual(expectedOrder)
+    expect(busyRows.map((row) => row.ip)).toEqual(expectedOrder)
   })
 
   it('builds independent proxy port rows with relay chain and standard URI formats', () => {

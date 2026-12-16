@@ -270,20 +270,24 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
     return base
   })
 
-  const buildRowRouteOptions = (row: TerminalRow): SelectOption[] => {
+  const buildRowRouteOptions = (
+    mode: TerminalAssignMode,
+    target: string | undefined,
+    failClosed: boolean,
+  ): SelectOption[] => {
     const options = baseDeviceRouteOptions().map((opt) => {
-      if (row.failClosed && row.target && opt.value === `dedicated:${row.target}`) {
+      if (failClosed && target && opt.value === `dedicated:${target}`) {
         return { ...opt, badge: '已阻断', tone: 'crimson' as const }
       }
       return opt
     })
 
-    if (row.mode === 'dedicated' && row.target) {
-      const encoded = `dedicated:${row.target}`
+    if (mode === 'dedicated' && target) {
+      const encoded = `dedicated:${target}`
       if (!options.some((opt) => opt.value === encoded)) {
         options.push({
           value: encoded,
-          label: `${cleanNodeDisplay(row.target).name}（节点不可用）`,
+          label: `${cleanNodeDisplay(target).name}（节点不可用）`,
           group: '不可用节点',
           badge: '已阻断',
           tone: 'crimson',
@@ -679,6 +683,12 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                   {(row) => {
                     const assigning = () => app().pendingActions().has(`assignTerminal:${row().ip}`)
                     const hasTraffic = () => row().downloadSpeed > 0 || row().uploadSpeed > 0
+                    const seatMode = createMemo(() => row().mode)
+                    const seatTarget = createMemo(() => row().target)
+                    const seatFailClosed = createMemo(() => row().failClosed)
+                    const rowRouteOptions = createMemo(() => (
+                      buildRowRouteOptions(seatMode(), seatTarget(), seatFailClosed())
+                    ))
 
                     return (
                       <div
@@ -725,8 +735,8 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                         <div class="endpoint-picker-wrap">
                           <SelectPopover
                             ariaLabel={`设置 ${row().displayName} (${row().ip}) 出口策略`}
-                            value={encodeSeatSelectValue(row().mode, row().target)}
-                            options={buildRowRouteOptions(row())}
+                            value={encodeSeatSelectValue(seatMode(), seatTarget())}
+                            options={rowRouteOptions()}
                             disabled={!app().terminalsSupported() || assigning()}
                             onChange={(val) => {
                               void applySeatStrategy(row().ip, val)
