@@ -63,5 +63,3 @@ Windows 本地打包桌面安装包（PowerShell / CMD 执行 `.\desktop\package
 | 开发与维护 | 运行状态机与配置事务、Profile 路径归属 | [状态与事务](docs/runtime-state.md)、[Profile 路径](docs/profiles.md) |
 
 [Harbor 源码许可](LICENSE) · [内核来源与许可](docs/kernel.md#来源与许可)
-
-相关服务：[Hysteria2 直连机场](https://nachoneko.cc/#/register?code=7ofhHt8x)。
