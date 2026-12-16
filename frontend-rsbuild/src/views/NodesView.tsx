@@ -7,11 +7,12 @@ import { SelectPopover, cleanNodeDisplay, type SelectOption } from '../component
 import { buildProxyRegionBuckets, classifyProxyRegion, type ProxyRegionId } from '../proxyRegions'
 import {
   formatDelay,
+  formatSubscriptionError,
   getDelayTone,
   maskSubscription,
 } from '../utils'
 import { buildDedicatedLines } from '../domain/lines'
-import type { NodeSelect, SubStatus, VergeImportItem } from '../types/api'
+import type { NodeSelect, SubStatus, SubscriptionFailureKind, VergeImportItem } from '../types/api'
 import type { useAppController } from '../hooks/useAppController'
 import {
   CheckIcon,
@@ -115,11 +116,23 @@ function subStatusBadge(sub: SubStatus): { tone: 'emerald' | 'cobalt' | 'crimson
   return { tone: 'emerald', label: '已就绪' }
 }
 
-function formatSubStateText(sub: SubStatus): string {
+const SUB_FAILURE_KIND_LABELS: Record<SubscriptionFailureKind, string> = {
+  http: 'HTTP 响应异常',
+  timeout: '请求超时',
+  network: '网络连接失败',
+  parse: '内容解析失败',
+}
+
+export function formatSubStateText(sub: SubStatus): string {
   const enabledCount = Math.max(0, sub.node_count - sub.disabled_count)
   if (sub.state === 'refreshing') return '正在拉取更新…'
   if (sub.state === 'failed') {
-    return sub.error ? sub.error : '节点源请求异常'
+    if (sub.node_count > 0) {
+      return sub.disabled_count > 0
+        ? `缓存 ${enabledCount} / ${sub.node_count} 节点`
+        : `缓存 ${sub.node_count} 个节点`
+    }
+    return sub.failure_kind ? SUB_FAILURE_KIND_LABELS[sub.failure_kind] : '暂无可用节点'
   }
   if (sub.state === 'pending') return '等待首次拉取'
   if (sub.disabled_count > 0) {
@@ -939,7 +952,14 @@ export function NodesView(props: NodesViewProps) {
                           <span class="mono truncate">{maskSubscription(sub().url)}</span>
                         </div>
                         <Show when={sub().state === 'failed' && sub().error}>
-                          <div class="row-sub text-danger">{sub().error}</div>
+                          {(err) => {
+                            const formatted = () => formatSubscriptionError(err())
+                            return (
+                              <div class="row-sub text-danger sub-error-text" title={formatted()}>
+                                {formatted()}
+                              </div>
+                            )
+                          }}
                         </Show>
                       </div>
                       <div class="grid-cell row-meta">

@@ -4,7 +4,7 @@ import { useDialog } from '../hooks/useDialog'
 import { fetchJson } from '../hooks/request'
 import { usePresence } from '../motion'
 import { Button } from './ui'
-import { maskSubscription } from '../utils'
+import { formatSubscriptionError, maskSubscription } from '../utils'
 import type { ApiResponse, SubNodeInfo, SubNodesInfo, SubStatus } from '../types/api'
 import { RssIcon, XIcon } from './icons'
 
@@ -156,7 +156,9 @@ export function SubDetailModal(props: SubDetailModalProps) {
               : nodes() === null
                 ? '正在读取节点列表…'
                 : `共 ${nodes()!.length} 个节点${disabledCount() > 0 ? ` · 禁用 ${disabledCount()}` : ''}`}
-            {sub().state === 'failed' && sub().error ? ` · 上次获取失败：${sub().error}` : ''}
+            {sub().state === 'failed' && sub().error
+              ? ` · 上次获取失败：${formatSubscriptionError(sub().error!)}`
+              : ''}
           </div>
           <div class="sub-detail-list list-stack">
             <Show

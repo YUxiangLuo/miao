@@ -217,6 +217,13 @@
   flex-wrap: nowrap;
 }
 
+.sub-error-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .inline-form-bar {
   padding: 12px var(--shell-card-x);
   background-color: var(--color-surface-subtle);
@@ -1517,6 +1524,7 @@
 .schedule-note {
   font-size: var(--text-xs);
   color: var(--color-muted-foreground);
+  overflow-wrap: anywhere;
 }
 
 .sub-stale-block {

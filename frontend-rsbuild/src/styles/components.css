@@ -516,13 +516,24 @@
   overflow-wrap: anywhere;
 }
 
+.row-sub.text-danger {
+  color: var(--color-destructive);
+}
+
 .row-meta {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
   font-size: var(--text-xs);
   color: var(--color-muted-foreground);
+}
+
+.row-meta > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .row-end {

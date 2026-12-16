@@ -33,7 +33,7 @@ impl FetchError {
     fn request(context: String, error: reqwest::Error) -> Self {
         Self {
             kind: Self::classify_reqwest_error(&error),
-            error: AppError::context(context, error),
+            error: AppError::context(context, error.without_url()),
         }
     }
 
@@ -167,10 +167,7 @@ fn filter_informational_nodes(
     (nodes, filtered_count)
 }
 
-async fn read_bounded_response_bytes(
-    mut res: reqwest::Response,
-    link: &str,
-) -> Result<Vec<u8>, FetchError> {
+async fn read_bounded_response_bytes(mut res: reqwest::Response) -> Result<Vec<u8>, FetchError> {
     if res
         .content_length()
         .is_some_and(|length| length > MAX_SUBSCRIPTION_BYTES as u64)
@@ -178,12 +175,11 @@ async fn read_bounded_response_bytes(
         return Err(oversized_subscription());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = res.chunk().await.map_err(|e| {
-        FetchError::request(
-            format!("Failed to read subscription response from {}", link),
-            e,
-        )
-    })? {
+    while let Some(chunk) = res
+        .chunk()
+        .await
+        .map_err(|e| FetchError::request("Failed to read subscription response".to_string(), e))?
+    {
         if chunk.len() > MAX_SUBSCRIPTION_BYTES - bytes.len() {
             return Err(oversized_subscription());
         }
@@ -192,12 +188,9 @@ async fn read_bounded_response_bytes(
     Ok(bytes)
 }
 
-fn parse_subscription_body(text: &str, link: &str) -> Result<FetchResult, FetchError> {
+fn parse_subscription_body(text: &str) -> Result<FetchResult, FetchError> {
     let parse_result = parse_clash_proxies(text).map_err(|e| {
-        FetchError::parse(AppError::context(
-            format!("Failed to parse subscription content from {}", link),
-            e,
-        ))
+        FetchError::parse(AppError::context("Failed to parse subscription content", e))
     })?;
 
     // A generic Clash config may omit proxies, but a subscription response
@@ -229,18 +222,15 @@ pub async fn fetch_sub(link: &str, client: &reqwest::Client) -> Result<FetchResu
         .header("User-Agent", "clash-meta")
         .send()
         .await
-        .map_err(|e| FetchError::request(format!("Failed to fetch subscription from {}", link), e))?
+        .map_err(|e| FetchError::request("Failed to fetch subscription".to_string(), e))?
         .error_for_status()
         .map_err(|e| {
-            FetchError::request(
-                format!("Subscription server returned HTTP error for {}", link),
-                e,
-            )
+            FetchError::request("Subscription server returned HTTP error".to_string(), e)
         })?;
 
-    let bytes = read_bounded_response_bytes(res, link).await?;
+    let bytes = read_bounded_response_bytes(res).await?;
     let text = String::from_utf8_lossy(&bytes);
-    parse_subscription_body(&text, link)
+    parse_subscription_body(&text)
 }
 
 #[cfg(test)]
@@ -333,13 +323,18 @@ mod tests {
         });
 
         let client = reqwest::Client::new();
-        let err = fetch_sub(&format!("http://{addr}/sub"), &client)
-            .await
-            .unwrap_err();
+        let err = fetch_sub(
+            &format!("http://{addr}/sub?token=secret-token-123"),
+            &client,
+        )
+        .await
+        .unwrap_err();
         let message = err.to_string();
 
         assert!(message.contains("Subscription server returned HTTP error"));
         assert!(message.contains("500"));
+        assert!(!message.contains("secret-token-123"));
+        assert!(!message.contains("for url ("));
     }
 
     #[test]
@@ -482,18 +477,17 @@ proxies:
 
     #[test]
     fn parse_subscription_body_distinguishes_missing_proxy_list_from_authoritative_empty_pool() {
-        let maintenance = parse_subscription_body("port: 7890\nmode: rule\n", "https://sub.test")
+        let maintenance = parse_subscription_body("port: 7890\nmode: rule\n")
             .expect_err("YAML without proxies list must be a parse failure");
         assert_eq!(maintenance.kind, SubscriptionFailureKind::Parse);
 
-        let empty = parse_subscription_body("proxies: []\n", "https://sub.test")
-            .expect("explicit empty list is authoritative");
+        let empty =
+            parse_subscription_body("proxies: []\n").expect("explicit empty list is authoritative");
         assert!(empty.outbounds.is_empty());
         assert_eq!(empty.total_count, 0);
 
         let info_only = parse_subscription_body(
             "proxies:\n  - { name: \"剩余流量：1 GB\", type: ss, server: 127.0.0.1, port: 1, cipher: aes-128-gcm, password: p }\n",
-            "https://sub.test",
         )
         .expect("informational-only list is still an accepted empty pool");
         assert!(info_only.outbounds.is_empty());

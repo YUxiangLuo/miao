@@ -263,6 +263,16 @@ export function maskSubscription(url: string): string {
   }
 }
 
+export function formatSubscriptionError(error: string): string {
+  const withoutTrailingReqwestUrl = error.replace(/\s+for url \(https?:\/\/[^)\s]+\)\s*$/i, '')
+  return withoutTrailingReqwestUrl.replace(/https?:\/\/[^\s)]+/gi, (raw) => {
+    const trailingMatch = /[.,;:!?]+$/.exec(raw)
+    const trailing = trailingMatch ? trailingMatch[0] : ''
+    const urlPart = trailing ? raw.slice(0, -trailing.length) : raw
+    return `${maskSubscription(urlPart)}${trailing}`
+  })
+}
+
 // Validation functions：返回错误文案，null 表示通过
 export function validateSubscriptionUrl(url: string): string | null {
   if (!url || !url.trim()) return '订阅链接不能为空'

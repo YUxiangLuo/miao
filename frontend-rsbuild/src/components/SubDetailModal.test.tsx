@@ -324,4 +324,23 @@ describe('SubDetailModal', () => {
     expect(screen.getByText('香港 01')).toBeInTheDocument()
     expect(toggle).toHaveFocus()
   })
+
+  it('redacts raw subscription URLs when showing the last fetch error in modal metadata', async () => {
+    stubSubNodesFetch([subNodesInfoMock({ url: SUB_URL, nodes: [] })])
+    renderModal({
+      sub: subMock({
+        url: SUB_URL,
+        success: false,
+        state: 'failed',
+        node_count: 0,
+        failure_kind: 'http',
+        error: 'Subscription server returned HTTP error for https://api.linkcube.dev/sub?token=secret-999: HTTP status client error (403 Forbidden) for url (https://api.linkcube.dev/sub?token=secret-999)',
+      }),
+    })
+
+    const meta = await screen.findByText(/上次获取失败：/)
+    expect(meta).toHaveTextContent('403 Forbidden')
+    expect(meta).not.toHaveTextContent('secret-999')
+    expect(meta).not.toHaveTextContent('for url (')
+  })
 })

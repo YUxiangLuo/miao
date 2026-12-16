@@ -3,6 +3,7 @@ import {
   formatBytes,
   formatDelay,
   formatSpeed,
+  formatSubscriptionError,
   formatUptime,
   getDelayTone,
   maskSubscription,
@@ -34,6 +35,16 @@ describe('formatters', () => {
 
   it('masks subscription display text', () => {
     expect(maskSubscription('https://example.com/path/to/token123456')).toBe('example.com...en123456')
+  })
+
+  it('redacts raw subscription URLs and redundant reqwest suffixes from error messages', () => {
+    const raw = 'Subscription server returned HTTP error for https://api.linkcube.dev/sub?target=clash&token=secret-123: HTTP status client error (403 Forbidden) for url (https://api.linkcube.dev/sub?target=clash&token=secret-123)'
+    expect(formatSubscriptionError(raw)).toBe(
+      'Subscription server returned HTTP error for api.linkcube.dev/sub: HTTP status client error (403 Forbidden)',
+    )
+    expect(
+      formatSubscriptionError('Subscription server returned HTTP error: HTTP status client error (403 Forbidden)'),
+    ).toBe('Subscription server returned HTTP error: HTTP status client error (403 Forbidden)')
   })
 })
 

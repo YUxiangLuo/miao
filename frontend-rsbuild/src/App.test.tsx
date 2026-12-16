@@ -589,4 +589,82 @@ describe('Harbor Console integration', () => {
     const settingsHeader = (await screen.findByRole('heading', { name: '系统设置' })).closest('header')!
     expect(settingsHeader).toHaveClass('workspace-topbar')
   })
+
+  it('renders failed subscription error once in the address column without duplicating it in status column', async () => {
+    const secretError = 'Subscription server returned HTTP error for https://api.linkcube.dev/sub?target=clash&token=top-secret-xyz: HTTP status client error (403 Forbidden) for url (https://api.linkcube.dev/sub?target=clash&token=top-secret-xyz)'
+    const fetchMock = rs.fn(async (input) => {
+      const url = String(input)
+      if (url === '/api/status') {
+        return jsonResponse({
+          success: true,
+          data: statusMock({ running: true, ready: true, node_select: 'manual', requested_node_select: 'manual' }),
+        })
+      }
+      if (url === '/api/subs') {
+        return jsonResponse({
+          success: true,
+          data: [
+            subMock({
+              url: 'https://api.linkcube.dev/sub?target=clash&token=top-secret-xyz',
+              success: false,
+              state: 'failed',
+              node_count: 0,
+              disabled_count: 0,
+              failure_kind: 'http',
+              error: secretError,
+            }),
+            subMock({
+              url: 'https://cached.example.com/sub?token=keep-secret',
+              success: false,
+              state: 'failed',
+              node_count: 12,
+              disabled_count: 2,
+              failure_kind: 'timeout',
+              error: 'Request timeout',
+            }),
+          ],
+        })
+      }
+      if (url === '/api/nodes') return jsonResponse({ success: true, data: [] })
+      if (url === '/api/rules') return jsonResponse({ success: true, data: [] })
+      if (url === '/api/terminals') return jsonResponse({ success: true, data: [] })
+      if (url === '/api/access-ports') return jsonResponse({ success: true, data: [] })
+      if (url === '/api/version') {
+        return jsonResponse({ success: true, data: { current: '0.55.1', latest: null, has_update: false } })
+      }
+      if (url === '/api/clash/proxies') {
+        return jsonResponse({ proxies: { proxy: { type: 'Selector', now: 'hk-01', all: ['hk-01'] } } })
+      }
+      if (url === '/api/clash/connections') {
+        return jsonResponse({ connections: [], uploadTotal: 0, downloadTotal: 0 })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    rs.stubGlobal('fetch', fetchMock)
+    stubMatchMedia()
+    const user = userEvent.setup()
+    render(() => <App />)
+
+    await user.click(await screen.findByRole('button', { name: /节点源管理/ }))
+    const subsRegion = await screen.findByRole('region', { name: '订阅源' })
+    const rows = subsRegion.querySelectorAll('.hairline-row.grid-subs')
+    expect(rows).toHaveLength(2)
+
+    const httpFailedRow = rows[0] as HTMLElement
+    const httpMain = httpFailedRow.querySelector('.row-main') as HTMLElement
+    const httpMeta = httpFailedRow.querySelector('.row-meta') as HTMLElement
+    expect(httpMain).toHaveTextContent('403 Forbidden')
+    expect(httpMain).not.toHaveTextContent('top-secret-xyz')
+    expect(httpMain).not.toHaveTextContent('for url (')
+    expect(httpMeta).toHaveTextContent('拉取失败')
+    expect(httpMeta).toHaveTextContent('HTTP 响应异常')
+    expect(httpMeta).not.toHaveTextContent('403 Forbidden')
+
+    const cachedFailedRow = rows[1] as HTMLElement
+    const cachedMeta = cachedFailedRow.querySelector('.row-meta') as HTMLElement
+    expect(cachedMeta).toHaveTextContent('拉取失败')
+    expect(cachedMeta).toHaveTextContent('缓存 10 / 12 节点')
+    expect(cachedMeta).not.toHaveTextContent('Request timeout')
+  })
 })
