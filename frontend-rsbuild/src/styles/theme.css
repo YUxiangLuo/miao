@@ -110,6 +110,10 @@
   --color-sky-soft: #f0f9ff;
   --color-sky-border: #bae6fd;
 
+  /* Bidirectional Traffic Telemetry (Disjoint from Proxy Cobalt, Direct Emerald & Status Hues) */
+  --color-traffic-down: #0b7a85;
+  --color-traffic-up: #9333ea;
+
   /* Geometry */
   --radius-sm: 5px;
   --radius-md: 7px;

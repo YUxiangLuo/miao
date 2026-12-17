@@ -8,9 +8,11 @@ import { cleanNodeDisplay } from './SelectPopover'
 import {
   ActivityIcon,
   GlobeIcon,
+  LayoutDashboardIcon,
   ListPlusIcon,
   MonitorSmartphoneIcon,
   NetworkIcon,
+  PlayIcon,
   RefreshCwIcon,
   RocketIcon,
   RouteIcon,
@@ -18,6 +20,7 @@ import {
   SearchIcon,
   ServerIcon,
   SettingsIcon,
+  SquareIcon,
   ZapIcon,
   type IconProps,
 } from './icons'
@@ -134,10 +137,19 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     const nodesTab = app.nodesTab?.() ?? 'pool'
     const entries: CommandEntry[] = [
       {
+        id: 'nav:overview',
+        group: '页面导航',
+        label: '前往 总览',
+        keywords: 'overview dashboard home 总览 首页 全局 状态 流量 概览',
+        icon: LayoutDashboardIcon,
+        badge: app.activeNav() === 'overview' ? '当前' : undefined,
+        run: () => app.setActiveNav('overview'),
+      },
+      {
         id: 'nav:nodes',
         group: '页面导航',
         label: '前往 代理节点',
-        keywords: 'nodes 代理节点 节点 出口 选路 测速 首页 proxies',
+        keywords: 'nodes 代理节点 节点 出口 选路 测速 proxies',
         icon: GlobeIcon,
         badge: app.activeNav() === 'nodes' && nodesTab === 'pool' ? '当前' : undefined,
         run: () => jumpNodes('pool'),
@@ -178,6 +190,44 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         badge: app.activeNav() === 'settings' ? '当前' : undefined,
         run: () => app.setActiveNav('settings'),
       },
+      ...(typeof app.handleOpenSetRouteModeConfirm === 'function'
+        && !app.pendingActions?.().has('routeMode')
+        ? [{
+            id: 'act:route-mode',
+            group: '快捷操作',
+            label: app.status().route_mode === 'global' ? '切换为规则分流' : '切换为全局代理',
+            keywords: 'route mode global rule 规则分流 全局代理 分流模式 切换',
+            icon: RouteIcon,
+            badge: app.status().route_mode === 'global' ? '当前全局' : '当前规则',
+            run: () => app.handleOpenSetRouteModeConfirm(
+              app.status().route_mode === 'global' ? 'rule' : 'global',
+            ),
+          }]
+        : []),
+      ...(app.status().running || app.status().ready
+        ? (typeof app.handleOpenStopServiceConfirm === 'function'
+            && !app.pendingActions?.().has('stopService')
+            ? [{
+                id: 'act:stop-service',
+                group: '快捷操作',
+                label: '停止代理服务',
+                keywords: 'stop service 停止 服务 暂停 内核',
+                icon: SquareIcon,
+                run: () => app.handleOpenStopServiceConfirm(),
+              }]
+            : [])
+        : (typeof app.handleStartService === 'function'
+            && !app.status().initializing
+            && !app.pendingActions?.().has('startService')
+            ? [{
+                id: 'act:start-service',
+                group: '快捷操作',
+                label: '启动代理服务',
+                keywords: 'start service 启动 服务 运行 内核',
+                icon: PlayIcon,
+                run: () => { void app.handleStartService() },
+              }]
+            : [])),
       {
         id: 'act:link',
         group: '快捷操作',

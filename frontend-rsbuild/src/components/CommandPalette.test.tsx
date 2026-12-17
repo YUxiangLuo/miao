@@ -62,7 +62,7 @@ describe('useCommandShortcut', () => {
 })
 
 describe('CommandPalette', () => {
-  it('navigates across the 4 workspaces and deep-links into sub-tabs', async () => {
+  it('navigates across the 5 workspaces and deep-links into sub-tabs', async () => {
     const user = userEvent.setup()
     const app = createMockApp()
     const onClose = rs.fn()
@@ -76,9 +76,85 @@ describe('CommandPalette', () => {
     ))
 
     expect(screen.getByRole('dialog', { name: '命令面板' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /前往 总览/ })).toBeInTheDocument()
     await user.click(screen.getByRole('option', { name: /前往 节点源管理/ }))
     expect(app.navigateToNodes).toHaveBeenCalledWith('sources')
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('triggers Overview jump, route-mode toggle, and start/stop service actions with initializing/pending guards', async () => {
+    const user = userEvent.setup()
+    const handleOpenSetRouteModeConfirm = rs.fn()
+    const handleOpenStopServiceConfirm = rs.fn()
+    const handleStartService = rs.fn().mockResolvedValue(undefined)
+    const onClose = rs.fn()
+
+    const runningApp = createMockApp({
+      handleOpenSetRouteModeConfirm,
+      handleOpenStopServiceConfirm,
+      handleStartService,
+      pendingActions: () => new Set<string>(),
+      status: () => ({
+        ready: true,
+        running: true,
+        initializing: false,
+        route_mode: 'rule',
+        node_select: 'manual',
+        requested_node_select: 'manual',
+      }),
+    })
+
+    const { unmount } = render(() => (
+      <CommandPalette open onClose={onClose} app={runningApp} />
+    ))
+
+    await user.click(screen.getByRole('option', { name: /前往 总览/ }))
+    expect(runningApp.setActiveNav).toHaveBeenCalledWith('overview')
+
+    await user.click(screen.getByRole('option', { name: /切换为全局代理/ }))
+    expect(handleOpenSetRouteModeConfirm).toHaveBeenCalledWith('global')
+
+    await user.click(screen.getByRole('option', { name: /停止代理服务/ }))
+    expect(handleOpenStopServiceConfirm).toHaveBeenCalledTimes(1)
+    unmount()
+
+    // Initializing / pending guards suppress conflicting actions
+    const initApp = createMockApp({
+      handleOpenSetRouteModeConfirm,
+      handleStartService,
+      pendingActions: () => new Set<string>(['routeMode']),
+      status: () => ({
+        ready: false,
+        running: false,
+        initializing: true,
+        route_mode: 'rule',
+        node_select: 'manual',
+        requested_node_select: 'manual',
+      }),
+    })
+    const { unmount: unmountInit } = render(() => (
+      <CommandPalette open onClose={onClose} app={initApp} />
+    ))
+    expect(screen.queryByRole('option', { name: /启动代理服务/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: /切换为全局代理/ })).toBeNull()
+    unmountInit()
+
+    // Stopped and idle exposes start-service action
+    const stoppedApp = createMockApp({
+      handleStartService,
+      pendingActions: () => new Set<string>(),
+      status: () => ({
+        ready: false,
+        running: false,
+        initializing: false,
+        route_mode: 'global',
+        node_select: 'manual',
+        requested_node_select: 'manual',
+      }),
+    })
+    render(() => <CommandPalette open onClose={onClose} app={stoppedApp} />)
+    await user.click(screen.getByRole('option', { name: /启动代理服务/ }))
+    expect(handleStartService).toHaveBeenCalledTimes(1)
   })
 
   it('deep-links independent access port entries into routing ports tab', async () => {

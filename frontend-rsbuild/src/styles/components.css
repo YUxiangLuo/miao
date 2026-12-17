@@ -597,33 +597,6 @@
   animation: motion-breath var(--duration-status-breath) var(--motion-ease-productive) infinite;
 }
 
-.status-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-table);
-  color: var(--color-muted-foreground);
-  min-width: 0;
-  max-width: 100%;
-}
-
-.status-inline > span:not(.status-dot):not(.mono-tag) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.status-inline.danger,
-.status-inline.crimson {
-  color: var(--color-destructive);
-  font-weight: 550;
-}
-
-.status-inline.warning,
-.status-inline.amber {
-  color: var(--color-warning);
-}
-
 /* Category Tag Primitive (neutral default + status-free cold hues only) */
 .mono-tag {
   display: inline-flex;

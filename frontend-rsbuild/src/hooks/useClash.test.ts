@@ -1,7 +1,8 @@
 import { renderHook, waitFor } from '@solidjs/testing-library'
-import { flush } from 'solid-js'
+import { createSignal, flush } from 'solid-js'
 import { afterEach, describe, expect, it, rs } from '@rstest/core'
 import {
+  MAX_TRAFFIC_HISTORY,
   collectNodeProtocols,
   collectRuleTargetNodes,
   enrichConnectionsSnapshot,
@@ -9,6 +10,7 @@ import {
   mergeDisplayMeasurements,
   useConnections,
   useDelays,
+  useTraffic,
 } from './useClash'
 
 function deferredResponse() {
@@ -204,5 +206,68 @@ describe('useDelays batch progress and cancellation', () => {
     expect(result.testingNodes()).toEqual({})
     expect(result.delays()['jp-fast']).toBe(42)
     expect(result.delays()['jp-pending']).toBeUndefined()
+  })
+})
+
+describe('useTraffic', () => {
+  class TrafficSocket {
+    static CONNECTING = 0
+    static OPEN = 1
+    static instances: TrafficSocket[] = []
+    readyState = 1
+    onopen: (() => void) | null = null
+    onclose: (() => void) | null = null
+    onerror: (() => void) | null = null
+    onmessage: ((event: { data: string }) => void) | null = null
+    constructor() { TrafficSocket.instances.push(this) }
+    close() { this.readyState = 3 }
+  }
+
+  afterEach(() => {
+    rs.useRealTimers()
+    TrafficSocket.instances = []
+  })
+
+  it('caps history at MAX_TRAFFIC_HISTORY, clamps negatives, prunes samples older than 60s, and resets on close/not-ready', () => {
+    rs.useFakeTimers()
+    rs.setSystemTime(1_000_000)
+    rs.stubGlobal('WebSocket', TrafficSocket)
+
+    const [ready, setReady] = createSignal(true)
+    const { result, cleanup } = renderHook(() => useTraffic(ready))
+    flush()
+    expect(TrafficSocket.instances).toHaveLength(1)
+    const ws = TrafficSocket.instances[0]
+    ws.onopen?.()
+
+    // Negative values clamp to 0; history caps at 60 entries
+    for (let i = 0; i < MAX_TRAFFIC_HISTORY + 5; i++) {
+      rs.setSystemTime(1_000_000 + i * 500)
+      ws.onmessage?.({ data: JSON.stringify({ up: i === 0 ? -10 : i * 10, down: i * 100 }) })
+    }
+    flush()
+    expect(result.trafficHistory()).toHaveLength(MAX_TRAFFIC_HISTORY)
+    expect(result.trafficHistory()[0]).toMatchObject({ up: 50, down: 500 })
+    expect(result.traffic()).toEqual({ up: 640, down: 6400 })
+
+    // After a 90s gap (e.g. tab sleep), old samples outside the 60s window are pruned
+    rs.setSystemTime(1_000_000 + 64 * 500 + 90_000)
+    ws.onmessage?.({ data: JSON.stringify({ up: -5, down: 1200 }) })
+    flush()
+    expect(result.traffic()).toEqual({ up: 0, down: 1200 })
+    expect(result.trafficHistory()).toHaveLength(1)
+
+    // WebSocket disconnect immediately clears frozen speeds and history
+    ws.onclose?.()
+    flush()
+    expect(result.traffic()).toEqual({})
+    expect(result.trafficHistory()).toEqual([])
+
+    // Becoming not ready also clears state cleanly
+    setReady(false)
+    flush()
+    expect(result.traffic()).toEqual({})
+    expect(result.trafficHistory()).toEqual([])
+    cleanup()
   })
 })

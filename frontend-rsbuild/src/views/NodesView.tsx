@@ -41,7 +41,7 @@ export interface NodesViewProps {
   onOpenSchedule: () => void
 }
 
-const STRATEGY_OPTIONS: SelectOption[] = [
+export const STRATEGY_OPTIONS: SelectOption[] = [
   { value: 'manual', label: '手动选择' },
   { value: 'fastest_hk', label: '自动优选 · 香港 (HK)' },
   { value: 'fastest_jp', label: '自动优选 · 日本 (JP)' },

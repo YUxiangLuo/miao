@@ -54,6 +54,7 @@ export interface ConfirmState {
 }
 
 export type ConsoleNavKey =
+  | 'overview'
   | 'nodes'
   | 'routing'
   | 'connections'
@@ -117,7 +118,7 @@ export function shouldAutoTestCurrentNode(state: {
 }
 
 export function useAppData() {
-  const [activeNav, setActiveNav] = createSignal<ConsoleNavKey>('nodes')
+  const [activeNav, setActiveNav] = createSignal<ConsoleNavKey>('overview')
   const [nodesTab, setNodesTab] = createSignal<NodesTabKey>('pool')
   const [routingTab, setRoutingTab] = createSignal<RoutingTabKey>('devices')
   const [routingTabTouched, setRoutingTabTouched] = createSignal(false)
@@ -198,7 +199,9 @@ export function useAppData() {
 
   const nodeProtocols = createMemo(() => collectNodeProtocols(proxies()))
   const ruleNodeNames = createMemo(() => collectRuleTargetNodes(nodes(), proxies()))
-  const { traffic } = useTraffic(isReady)
+  const backendUnreachable = createMemo(() => statusFailures() >= STATUS_FAILURE_THRESHOLD)
+  const liveTelemetryReady = createMemo(() => isReady() && !backendUnreachable())
+  const { traffic, trafficHistory } = useTraffic(liveTelemetryReady)
   const {
     connectionsInfo,
     connectionsLoading,
@@ -268,8 +271,6 @@ export function useAppData() {
     rulesSettled: rulesLoaded(),
   }))
 
-  const backendUnreachable = createMemo(() => statusFailures() >= STATUS_FAILURE_THRESHOLD)
-
   const needsOnboarding = createMemo(() => shouldEnterOnboarding({
     firstLoadDone: firstLoadDone(),
     statusLoaded: statusLoaded(),
@@ -323,7 +324,7 @@ export function useAppData() {
   usePolling(pollingTasks)
   usePolling(
     () => [fetchConnections],
-    () => isReady() && (showConnectionsModal() || isDesktop() || rules().length > 0 || accessPorts().length > 0),
+    liveTelemetryReady,
   )
 
   onSettled(() => {
@@ -421,6 +422,7 @@ export function useAppData() {
     ruleNodeNames,
     nodeProtocols,
     traffic,
+    trafficHistory,
     connectionsInfo,
     connectionsLoading,
     connectionsError,

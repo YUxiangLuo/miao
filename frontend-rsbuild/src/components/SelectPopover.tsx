@@ -100,6 +100,7 @@ export function SelectPopover(props: SelectPopoverProps): JSX.Element {
   const [query, setQuery] = createSignal('')
   const [focusedIndex, setFocusedIndex] = createSignal(-1)
   const [flipUp, setFlipUp] = createSignal(false)
+  const [resolvedAlign, setResolvedAlign] = createSignal<'left' | 'right'>('left')
   const [popoverNode, setPopoverNode] = createSignal<HTMLElement | null>(null)
 
   let rootEl: HTMLDivElement | undefined
@@ -134,10 +135,33 @@ export function SelectPopover(props: SelectPopoverProps): JSX.Element {
 
   const openPopover = () => {
     if (props.disabled) return
+    const preferredAlign = props.align ?? 'left'
     if (triggerEl && typeof window !== 'undefined') {
       const rect = triggerEl.getBoundingClientRect()
       const spaceBelow = window.innerHeight - rect.bottom
       setFlipUp(spaceBelow < 260 && rect.top > 260)
+      if (rect.width > 0) {
+        const popWidth = Math.min(336, Math.max(256, window.innerWidth - 24))
+        if (
+          preferredAlign === 'left'
+          && rect.left + popWidth > window.innerWidth - 12
+          && rect.right - popWidth >= 12
+        ) {
+          setResolvedAlign('right')
+        } else if (
+          preferredAlign === 'right'
+          && rect.right - popWidth < 12
+          && rect.left + popWidth <= window.innerWidth - 12
+        ) {
+          setResolvedAlign('left')
+        } else {
+          setResolvedAlign(preferredAlign)
+        }
+      } else {
+        setResolvedAlign(preferredAlign)
+      }
+    } else {
+      setResolvedAlign(preferredAlign)
     }
     setQuery('')
     setOpen(true)
@@ -307,7 +331,7 @@ export function SelectPopover(props: SelectPopoverProps): JSX.Element {
           data-motion-state={presence.motionState()}
           class={[
             'picker-popover',
-            props.align === 'right' ? 'align-right' : 'align-left',
+            resolvedAlign() === 'right' ? 'align-right' : 'align-left',
             { 'flip-up': flipUp() },
           ]}
         >

@@ -139,28 +139,65 @@ export function useProxies(ready: Accessor<boolean>) {
   return { proxies, fetchProxies, primaryGroupName, primaryGroup }
 }
 
+export interface TrafficSample {
+  up: number
+  down: number
+  ts: number
+}
+
+export const MAX_TRAFFIC_HISTORY = 60
+const TRAFFIC_HISTORY_WINDOW_MS = MAX_TRAFFIC_HISTORY * 1000
+const TRAFFIC_SILENCE_TIMEOUT_MS = 6000
+
 export function useTraffic(ready: Accessor<boolean>) {
   const [traffic, setTraffic] = createSignal<Partial<ClashTraffic>>({})
+  const [trafficHistory, setTrafficHistory] = createSignal<TrafficSample[]>([])
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   const trafficUrl = `${protocol}//${window.location.host}/api/clash/traffic`
 
+  const resetTraffic = () => {
+    setTraffic({})
+    setTrafficHistory([])
+  }
+
   const handleMessage = (data: ClashTraffic) => {
     if (data && typeof data.up === 'number' && typeof data.down === 'number') {
-      setTraffic({ up: data.up, down: data.down })
+      const now = Date.now()
+      const up = Math.max(0, data.up)
+      const down = Math.max(0, data.down)
+      const sample: TrafficSample = { up, down, ts: now }
+      setTraffic({ up, down })
+      setTrafficHistory((prev) => {
+        const cutoff = now - TRAFFIC_HISTORY_WINDOW_MS
+        const fresh = prev.filter((item) => item.ts >= cutoff)
+        return fresh.length >= MAX_TRAFFIC_HISTORY
+          ? [...fresh.slice(fresh.length - MAX_TRAFFIC_HISTORY + 1), sample]
+          : [...fresh, sample]
+      })
     }
   }
 
-  const { close: closeSockets } = useWebSocket<ClashTraffic>(trafficUrl, handleMessage, ready)
+  const { close: closeSockets } = useWebSocket<ClashTraffic>(
+    trafficUrl,
+    handleMessage,
+    ready,
+    {
+      onClose: resetTraffic,
+      silenceTimeoutMs: TRAFFIC_SILENCE_TIMEOUT_MS,
+    },
+  )
   const readyMemo = createMemo(() => Boolean(ready()))
 
   createEffect(
     () => readyMemo(),
     (isReady) => {
-      if (!isReady) setTraffic({})
+      if (!isReady) {
+        resetTraffic()
+      }
     },
   )
 
-  return { traffic, closeSockets }
+  return { traffic, trafficHistory, closeSockets }
 }
 
 const EMPTY_CONNECTIONS: ConnectionsInfo = { uploadTotal: 0, downloadTotal: 0, connections: [] }

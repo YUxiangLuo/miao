@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, rs } from '@rstest/core'
 import App from './App'
 import { resetMotionPolicyForTest } from './motion'
 import { nodeMock, ruleMock, statusMock, subMock } from './testFixtures'
+import type { NodeSelect } from './types/api'
+import { buildTrafficChartGeometry } from './views/OverviewView'
 
 function jsonResponse(payload: unknown, status = 200) {
   return {
@@ -31,7 +33,7 @@ describe('Harbor Console integration', () => {
     resetMotionPolicyForTest()
   })
 
-  it('completes first-time SetupWizard onboarding and enters streamlined NodesView', async () => {
+  it('completes first-time SetupWizard onboarding and enters OverviewView', async () => {
     let hasSub = false
     const fetchMock = rs.fn(async (input, init?: RequestInit) => {
       const url = String(input)
@@ -72,10 +74,10 @@ describe('Harbor Console integration', () => {
     )
     await user.click(screen.getByRole('button', { name: '添加订阅并启动' }))
 
-    expect(await screen.findByRole('heading', { name: '代理节点' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '总览' })).toBeInTheDocument()
     const nav = screen.getByRole('navigation', { name: '主导航' })
-    expect(within(nav).getAllByRole('button')).toHaveLength(4)
-    expect(within(nav).getByRole('button', { name: /代理节点/ })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).getAllByRole('button')).toHaveLength(5)
+    expect(within(nav).getByRole('button', { name: /总览/ })).toHaveAttribute('aria-current', 'page')
   })
 
   it('degrades gracefully when connected to an older backend returning 404 on /api/terminals and /api/access-ports', async () => {
@@ -109,7 +111,7 @@ describe('Harbor Console integration', () => {
     const user = userEvent.setup()
     render(() => <App />)
 
-    expect(await screen.findByRole('heading', { name: '默认代理出口' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '总览' })).toBeInTheDocument()
 
     const nav = screen.getByRole('navigation', { name: '主导航' })
     await user.click(within(nav).getByRole('button', { name: /分流隔离/ }))
@@ -238,7 +240,7 @@ describe('Harbor Console integration', () => {
     expect(await screen.findByText('openai.com')).toBeInTheDocument()
   })
 
-  it('assigns LAN device policy, switches route mode from sidebar dock, jumps via CommandPalette (⌘K), and keeps Settings free of duplicate controls', async () => {
+  it('switches route mode on Overview, shows minimal sidebar status pill, assigns LAN device policy, jumps via CommandPalette (⌘K), and keeps Settings free of duplicate controls', async () => {
     let routeMode = 'rule'
     const fetchMock = rs.fn(async (input, init?: RequestInit) => {
       const url = String(input)
@@ -284,6 +286,27 @@ describe('Harbor Console integration', () => {
     render(() => <App />)
 
     const nav = await screen.findByRole('navigation', { name: '主导航' })
+    // Switch route mode on Overview home page (single global home; sidebar holds only minimal status pill)
+    const overviewModeGroup = await screen.findByRole('group', { name: '分流模式切换' })
+    const sidebar = screen.getByRole('complementary', { name: '侧边栏' })
+    expect(sidebar.contains(overviewModeGroup)).toBe(false)
+    expect(within(sidebar).getByRole('button', { name: /全局状态：运行中，规则分流/ })).toBeInTheDocument()
+
+    fireEvent.click(within(overviewModeGroup).getByRole('button', { name: '全局代理' }))
+    flush()
+    expect(await screen.findByRole('dialog', { name: '切换为全局代理' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '确认' }))
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/route-mode',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ route_mode: 'global' }),
+        }),
+      )
+    })
+
     await user.click(within(nav).getByRole('button', { name: /分流隔离/ }))
     const seatPicker = await screen.findByRole('button', { name: /设置 NAS 主机 \(192\.168\.8\.214\) 出口策略/ })
     await user.click(seatPicker)
@@ -295,23 +318,6 @@ describe('Harbor Console integration', () => {
         expect.objectContaining({
           method: 'POST',
           body: JSON.stringify({ ip: '192.168.8.214', mode: 'block_overseas' }),
-        }),
-      )
-    })
-
-    // Switch route mode from persistent sidebar control dock (single global home)
-    const sidebarModeGroup = screen.getByRole('group', { name: '分流模式切换' })
-    fireEvent.click(within(sidebarModeGroup).getByRole('button', { name: '全局代理' }))
-    flush()
-    expect(await screen.findByRole('dialog', { name: '切换为全局代理' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '确认' }))
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/route-mode',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({ route_mode: 'global' }),
         }),
       )
     })
@@ -329,10 +335,21 @@ describe('Harbor Console integration', () => {
     await user.click(within(nav).getByRole('button', { name: /系统设置/ }))
     expect(await screen.findByRole('switch', { name: 'MCP 端点开关' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: '分流模式设置' })).toBeNull()
+    expect(screen.queryByRole('group', { name: '分流模式切换' })).toBeNull()
+
+    // Clicking the minimal bottom-left status pill jumps back to Overview home page
+    await user.click(within(sidebar).getByRole('button', { name: /全局状态：运行中，全局代理/ }))
+    expect(await screen.findByRole('heading', { name: '总览' })).toBeInTheDocument()
     expect(screen.getAllByRole('group', { name: '分流模式切换' })).toHaveLength(1)
 
+    // Switch Overview activity snapshot from targets to LAN devices
+    const activityScopeGroup = screen.getByRole('group', { name: '活跃快照维度' })
+    await user.click(within(activityScopeGroup).getByRole('button', { name: '设备' }))
+    expect(await screen.findByRole('heading', { name: '活跃设备' })).toBeInTheDocument()
+
     // Verify 4-state motion policy selector in Settings persists and syncs root dataset
-    const motionGroup = screen.getByRole('group', { name: '界面动效' })
+    await user.click(within(nav).getByRole('button', { name: /系统设置/ }))
+    const motionGroup = await screen.findByRole('group', { name: '界面动效' })
     await user.click(within(motionGroup).getByRole('button', { name: '精简' }))
     expect(document.documentElement.dataset.motionProfile).toBe('reduced')
     expect(window.localStorage.getItem('harbor-motion')).toBe('reduced')
@@ -427,6 +444,7 @@ describe('Harbor Console integration', () => {
     const user = userEvent.setup()
     const { container } = render(() => <App />)
 
+    await user.click(await screen.findByRole('button', { name: /切换节点/ }))
     const matrix = await screen.findByRole('group', { name: '候选节点列表' })
     expect(within(matrix).getByText('Hy2')).toBeInTheDocument()
     expect(within(matrix).getByText('1.5x')).toBeInTheDocument()
@@ -528,10 +546,16 @@ describe('Harbor Console integration', () => {
     const user = userEvent.setup()
     const { container } = render(() => <App />)
 
-    // 1. Alert banner renders AFTER the page header (never above it in the window-chrome zone)
-    const nodesHeader = (await screen.findByRole('heading', { name: '代理节点' })).closest('header')!
+    // 1. Alert banner renders AFTER the page header on Overview & Nodes (never above window-chrome zone)
+    const overviewHeader = (await screen.findByRole('heading', { name: '总览' })).closest('header')!
     const alertBanner = await screen.findByRole('alert')
-    expect(nodesHeader.compareDocumentPosition(alertBanner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(overviewHeader.compareDocumentPosition(alertBanner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const nav = screen.getByRole('navigation', { name: '主导航' })
+    await user.click(within(nav).getByRole('button', { name: /代理节点/ }))
+    const nodesHeader = (await screen.findByRole('heading', { name: '代理节点' })).closest('header')!
+    const nodesAlert = await screen.findByRole('alert')
+    expect(nodesHeader.compareDocumentPosition(nodesAlert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(nodesHeader).queryByRole('button', { name: '最高倍率限制' })).toBeNull()
 
     // Multiplier selector lives inside the node workbench head alongside strategy
@@ -551,7 +575,6 @@ describe('Harbor Console integration', () => {
     expect(manualRegion.querySelector('.grid-table-head.grid-manual-nodes')).toBeInTheDocument()
 
     // 3. RoutingView: page header carries title + tabs only; each table owns its search, filter, CTA & CSS Grid header
-    const nav = screen.getByRole('navigation', { name: '主导航' })
     await user.click(within(nav).getByRole('button', { name: /分流隔离/ }))
     const routingHeader = (await screen.findByRole('heading', { name: '分流隔离' })).closest('header')!
     expect(container.querySelector('.studio-toolbar')).toBeNull()
@@ -646,6 +669,8 @@ describe('Harbor Console integration', () => {
     const user = userEvent.setup()
     render(() => <App />)
 
+    const nav = await screen.findByRole('navigation', { name: '主导航' })
+    await user.click(within(nav).getByRole('button', { name: /代理节点/ }))
     await user.click(await screen.findByRole('button', { name: /节点源管理/ }))
     const subsRegion = await screen.findByRole('region', { name: '订阅源' })
     const rows = subsRegion.querySelectorAll('.hairline-row.grid-subs')
@@ -666,5 +691,206 @@ describe('Harbor Console integration', () => {
     expect(cachedMeta).toHaveTextContent('拉取失败')
     expect(cachedMeta).toHaveTextContent('缓存 10 / 12 节点')
     expect(cachedMeta).not.toHaveTextContent('Request timeout')
+  })
+
+  it('polls connections on mobile without rules/ports, renders live Overview sparkline and resets on WS close, and supports default-exit probe & strategy controls', async () => {
+    class MockTrafficSocket {
+      static CONNECTING = 0
+      static OPEN = 1
+      static instances: MockTrafficSocket[] = []
+      readyState = 1
+      onopen: (() => void) | null = null
+      onclose: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((event: { data: string }) => void) | null = null
+      constructor() { MockTrafficSocket.instances.push(this) }
+      close() { this.readyState = 3 }
+    }
+
+    let nodeSelect: NodeSelect = 'fastest_jp'
+    let maxMultiplier: string | null = '2'
+    const fetchMock = rs.fn(async (input, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/status') {
+        return jsonResponse({
+          success: true,
+          data: statusMock({
+            ready: true,
+            running: true,
+            route_mode: 'rule',
+            node_select: nodeSelect,
+            requested_node_select: nodeSelect,
+            max_multiplier: maxMultiplier,
+            multiplier_options: ['1', '2', '3'],
+          }),
+        })
+      }
+      if (url === '/api/subs') {
+        return jsonResponse({ success: true, data: [subMock({ url: 'https://sub.example.com/yaml' })] })
+      }
+      if (url === '/api/nodes' || url === '/api/rules' || url === '/api/terminals' || url === '/api/access-ports') {
+        return jsonResponse({ success: true, data: [] })
+      }
+      if (url === '/api/version') {
+        return jsonResponse({ success: true, data: { current: '0.55.1', latest: null, has_update: false } })
+      }
+      if (url === '/api/clash/proxies') {
+        return jsonResponse({
+          proxies: {
+            proxy: { type: 'URLTest', now: '🇯🇵 东京 01', all: ['🇯🇵 东京 01', '🇭🇰 香港 02'] },
+            '🇯🇵 东京 01': { type: 'Trojan', history: [] },
+            '🇭🇰 香港 02': { type: 'Hysteria2', history: [] },
+          },
+        })
+      }
+      if (url.startsWith('/api/clash/proxies/') && url.includes('/delay')) {
+        return jsonResponse({ delay: 88 })
+      }
+      if (url === '/api/clash/connections') {
+        return jsonResponse({
+          uploadTotal: 2048,
+          downloadTotal: 10240,
+          connections: [
+            {
+              id: 'conn-mobile-1',
+              upload: 512,
+              download: 4096,
+              start: '2026-12-17T02:00:00Z',
+              chains: ['🇯🇵 东京 01', 'proxy'],
+              rule: 'final',
+              rulePayload: '',
+              metadata: { host: 'example.com', network: 'tcp', destinationPort: '443', sourceIP: '192.168.8.10' },
+            },
+          ],
+        })
+      }
+      if (url === '/api/max-multiplier' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}')) as { max_multiplier: string | null }
+        maxMultiplier = body.max_multiplier
+        return jsonResponse({ success: true, message: 'updated' })
+      }
+      if (url === '/api/node-select' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}')) as { node_select: NodeSelect }
+        nodeSelect = body.node_select
+        return jsonResponse({ success: true, message: 'updated' })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    rs.stubGlobal('fetch', fetchMock)
+    rs.stubGlobal('WebSocket', MockTrafficSocket)
+    stubMatchMedia(true)
+    const user = userEvent.setup()
+    const { container } = render(() => <App />)
+
+    // Mobile header (brand + status + route mode) and 5-item mobile bottom dock render
+    expect(await screen.findByRole('heading', { name: '总览' })).toBeInTheDocument()
+    const mobileNav = screen.getByRole('navigation', { name: '主导航' })
+    expect(mobileNav).toHaveClass('mobile-dock')
+    expect(within(mobileNav).getAllByRole('button')).toHaveLength(5)
+    expect(container.querySelector('.mobile-topbar-status')).toHaveTextContent('运行中·规则分流')
+
+    // Even on mobile with zero rules & zero access ports, /api/clash/connections populates Overview
+    expect(await screen.findByText('example.com')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/clash/connections', expect.anything())
+
+    // Live WebSocket frames drive KPI speeds and draw SVG waveform; disconnect clears stale state
+    expect(MockTrafficSocket.instances.length).toBeGreaterThanOrEqual(1)
+    const ws = MockTrafficSocket.instances[0]
+    ws.onopen?.()
+    ws.onmessage?.({ data: JSON.stringify({ up: 1024, down: 4096 }) })
+    ws.onmessage?.({ data: JSON.stringify({ up: 2048, down: 8192 }) })
+    flush()
+    expect(container.querySelector('path.overview-chart-line.down')).toBeInTheDocument()
+    expect(container.querySelector('path.overview-chart-line.up')).toBeInTheDocument()
+    expect(screen.getByText('8.0 KB/s')).toBeInTheDocument()
+
+    ws.onclose?.()
+    flush()
+    expect(container.querySelector('path.overview-chart-line.down')).toBeNull()
+    expect(screen.getByText('正在采样实时流量趋势…')).toBeInTheDocument()
+
+    // Default exit probe & multiplier selector on Overview
+    const probeBtn = screen.getByRole('button', { name: /测速当前出口/ })
+    expect(probeBtn).toHaveClass('untested')
+    await user.click(probeBtn)
+    expect(await screen.findByText('88 ms')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '最高倍率限制' }))
+    await user.click(await screen.findByRole('option', { name: '≤ 1x' }))
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/max-multiplier',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ max_multiplier: '1' }),
+        }),
+      )
+    })
+  })
+
+  it('shows transitional starting status when running is true before ready becomes true', async () => {
+    const fetchMock = rs.fn(async (input) => {
+      const url = String(input)
+      if (url === '/api/status') {
+        return jsonResponse({
+          success: true,
+          data: statusMock({ running: true, ready: false, initializing: false }),
+        })
+      }
+      if (url === '/api/subs') {
+        return jsonResponse({ success: true, data: [subMock({ url: 'https://sub.example.com/yaml' })] })
+      }
+      if (url === '/api/nodes' || url === '/api/rules' || url === '/api/terminals' || url === '/api/access-ports') {
+        return jsonResponse({ success: true, data: [] })
+      }
+      if (url === '/api/version') {
+        return jsonResponse({ success: true, data: { current: '0.55.1', latest: null, has_update: false } })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    rs.stubGlobal('fetch', fetchMock)
+    stubMatchMedia(false)
+    render(() => <App />)
+
+    expect(await screen.findByRole('heading', { name: '启动中' })).toBeInTheDocument()
+    const sidebar = screen.getByRole('complementary', { name: '侧边栏' })
+    expect(within(sidebar).getByRole('button', { name: '全局状态：启动中' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '已停止' })).toBeNull()
+  })
+
+  it('computes traffic chart geometry across 0, 1, 2, and 60 samples', () => {
+    expect(buildTrafficChartGeometry([])).toEqual({
+      downLine: '',
+      downArea: '',
+      upLine: '',
+      peak: 0,
+      hasPoints: false,
+    })
+
+    expect(buildTrafficChartGeometry([{ up: 500, down: 1500 }])).toEqual({
+      downLine: '',
+      downArea: '',
+      upLine: '',
+      peak: 1500,
+      hasPoints: true,
+    })
+
+    const two = buildTrafficChartGeometry([
+      { up: 1000, down: 4000 },
+      { up: 2000, down: 2000 },
+    ])
+    expect(two.peak).toBe(4000)
+    expect(two.downLine).toMatch(/^M[\d.]+ [\d.]+ L600 [\d.]+$/)
+    expect(two.downArea).toContain('Z')
+    expect(two.lastDownPct).toBeGreaterThan(0)
+    expect(two.lastUpPct).toBeGreaterThan(0)
+
+    const sixty = buildTrafficChartGeometry(
+      Array.from({ length: 60 }, (_, idx) => ({ up: idx * 10, down: idx * 100 })),
+    )
+    expect(sixty.downLine.startsWith('M0 ')).toBe(true)
+    expect(sixty.downLine).toContain(' L600 ')
   })
 })

@@ -148,6 +148,12 @@ describe('Harbor Industrial Light Design System Contracts', () => {
       ['--color-teal', '--color-teal-soft'],
       ['--color-sky', '--color-surface'],
       ['--color-sky', '--color-sky-soft'],
+      ['--color-traffic-down', '--color-surface'],
+      ['--color-traffic-down', '--color-surface-subtle'],
+      ['--color-traffic-down', '--color-canvas'],
+      ['--color-traffic-up', '--color-surface'],
+      ['--color-traffic-up', '--color-surface-subtle'],
+      ['--color-traffic-up', '--color-canvas'],
     ]
 
     for (const [fgKey, bgKey] of semanticPairs) {
@@ -182,6 +188,21 @@ describe('Harbor Industrial Light Design System Contracts', () => {
         expect(hueDistance(catHue, statusHue)).toBeGreaterThanOrEqual(30)
       }
     }
+
+    // 2b. Bidirectional traffic telemetry channels stay disjoint from Proxy cobalt, Direct emerald, alerts & each other
+    const trafficDownHue = hexToHueDegrees(tokens['--color-traffic-down'])
+    const trafficUpHue = hexToHueDegrees(tokens['--color-traffic-up'])
+    const routingAndStatusHues = [
+      tokens['--color-primary'],
+      tokens['--color-success-dot'],
+      tokens['--color-warning-dot'],
+      tokens['--color-destructive'],
+    ].map(hexToHueDegrees)
+    for (const refHue of routingAndStatusHues) {
+      expect(hueDistance(trafficDownHue, refHue)).toBeGreaterThanOrEqual(30)
+      expect(hueDistance(trafficUpHue, refHue)).toBeGreaterThanOrEqual(30)
+    }
+    expect(hueDistance(trafficDownHue, trafficUpHue)).toBeGreaterThanOrEqual(60)
 
     // 3. Static metadata & anchor primitives never reference status/primary/warm-red tokens
     const forbiddenTokenRe = /var\(--color-(success|warning|destructive|primary|rose|orange)(?:-[a-z-]+)?\)/i

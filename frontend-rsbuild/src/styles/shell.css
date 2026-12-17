@@ -109,9 +109,9 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   overflow-x: clip;
 }
 
-/* Desktop Left Sidebar (232px soft-slate workbench rail — cleanly layered against pure white cards) */
+/* Desktop Left Sidebar (224px soft-slate navigation rail with minimal bottom status indicator) */
 .app-sidebar {
-  width: 232px;
+  width: 224px;
   flex-shrink: 0;
   position: sticky;
   top: 0;
@@ -133,10 +133,9 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   min-width: 0;
 }
 
-.sidebar-bottom {
+.sidebar-footer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
 }
 
@@ -321,164 +320,98 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   color: var(--color-primary);
 }
 
-/* Sidebar Active Exit Telemetry Card (fills lower-rail utility gap with live exit visibility) */
-.sidebar-exit-card {
+/* Minimal Single-Line Sidebar Status Indicator (replaces heavy stacked footer cards) */
+.sidebar-status-pill {
   width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
-  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
-  box-shadow: var(--shadow-xs);
-  padding: 10px 11px;
+  background-color: rgba(255, 255, 255, 0.78);
+  color: var(--color-muted-foreground);
+  font-size: var(--text-xs);
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  text-align: left;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   cursor: pointer;
+  text-align: left;
   transition:
+    background-color var(--duration-micro) var(--motion-ease-productive),
     border-color var(--duration-micro) var(--motion-ease-productive),
+    color var(--duration-micro) var(--motion-ease-productive),
     box-shadow var(--duration-micro) var(--motion-ease-productive);
 }
 
-.sidebar-exit-card:hover {
+.sidebar-status-pill:hover {
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-foreground);
+  box-shadow: var(--shadow-xs);
+}
+
+.sidebar-status-pill.is-global {
+  background-color: var(--color-primary-soft);
   border-color: var(--color-primary-border);
-  box-shadow: var(--shadow-sm);
 }
 
-.sidebar-exit-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: var(--text-xs);
+.sidebar-status-pill.is-overview {
+  background-color: transparent;
+  border-color: transparent;
   color: var(--color-subtle-foreground);
+  cursor: default;
 }
 
-.sidebar-exit-label {
+.sidebar-status-pill.is-overview:hover {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--color-subtle-foreground);
+  box-shadow: none;
+}
+
+.sidebar-status-main {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-weight: 500;
-}
-
-.sidebar-exit-name-row {
-  display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.sidebar-exit-name {
-  font-size: var(--text-table);
+.sidebar-status-text {
   font-weight: 600;
   color: var(--color-foreground);
+  flex-shrink: 0;
+}
+
+.sidebar-status-sep {
+  color: var(--color-faint-foreground);
+  flex-shrink: 0;
+}
+
+.sidebar-status-mode {
+  color: var(--color-subtle-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
 }
 
-.sidebar-exit-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: var(--text-xs);
-}
-
-/* Persistent Sidebar Engine Control Dock (elevated white instrument card on cool slate rail) */
-.sidebar-dock {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-card);
-  padding: 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.sidebar-dock-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.sidebar-status-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.sidebar-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: var(--text-table);
-  color: var(--color-foreground);
-  min-width: 0;
-}
-
-.sidebar-status strong {
-  font-weight: 650;
-}
-
-.sidebar-uptime {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-subtle-foreground);
-  padding-left: 15px;
-  line-height: 1.3;
-}
-
-.sidebar-dock-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.sidebar-speed {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-muted-foreground);
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.sidebar-speed-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-
-.sidebar-speed-item.down .sidebar-speed-arrow {
-  color: var(--color-success-dot);
-  font-weight: 700;
-}
-
-.sidebar-speed-item.up .sidebar-speed-arrow {
+.sidebar-status-mode.global {
   color: var(--color-primary);
-  font-weight: 700;
+  font-weight: 600;
 }
 
-.sidebar-speed-item.active {
-  color: var(--color-foreground);
-  font-weight: 500;
-}
-
-.sidebar-speed-item.zero {
+.sidebar-status-chevron {
   color: var(--color-faint-foreground);
+  flex-shrink: 0;
+  transition:
+    transform var(--duration-micro) var(--motion-ease-productive),
+    color var(--duration-micro) var(--motion-ease-productive);
+}
+
+.sidebar-status-pill:hover .sidebar-status-chevron {
+  color: var(--color-muted-foreground);
+  transform: translateX(2px);
 }
 
 /* Right Single Workspace (Follows Layout Law #1: app-main is flex-col without overflow-y-auto) */
@@ -521,7 +454,7 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   }
 }
 
-/* Top-Right Sanctuary + Horizontal Rail H1: matches sidebar-brand height (36px) across all 4 pages */
+/* Top-Right Sanctuary + Horizontal Rail H1: matches sidebar-brand height (36px) across all 5 pages */
 .page-header,
 .workspace-topbar {
   flex-shrink: 0;
@@ -571,46 +504,70 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   line-height: 1.45;
 }
 
-/* Mobile Header Stack & 4-Column Dock (rendered only below 820px) */
+/* Mobile Header & 5-Column Dock (rendered only below 820px) */
 .mobile-header-stack {
   position: sticky;
   top: 0;
   z-index: var(--z-header-popover);
+  padding-top: env(safe-area-inset-top, 0px);
   background-color: var(--topbar-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
+  box-shadow: var(--shadow-xs);
 }
 
 .mobile-topbar {
-  height: 50px;
-  padding: 0 14px;
+  height: 64px;
+  padding: 0 var(--shell-card-x);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
-.mobile-topbar-left,
+.mobile-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mobile-brand-lockup {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mobile-brand-lockup .sidebar-brand-name {
+  font-size: var(--text-base);
+  line-height: 1.15;
+}
+
+.mobile-topbar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-xs);
+  line-height: 1.2;
+  color: var(--color-muted-foreground);
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .mobile-topbar-right {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  flex-shrink: 0;
 }
 
-.mobile-control-bar {
-  padding: 6px 14px 8px;
-  border-top: 1px solid var(--color-border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.mobile-control-bar .sidebar-speed {
-  width: auto;
+.mobile-topbar-icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-lg);
 }
 
 .mobile-dock {
@@ -620,7 +577,7 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   z-index: var(--z-header-popover);
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border-radius: var(--radius-2xl);
