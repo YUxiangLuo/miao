@@ -145,8 +145,18 @@ pub(super) fn tools_catalog() -> JsonValue {
         },
         {
             "name": "get_version_info",
-            "description": "读取当前版本、GitHub 最新版本、是否可更新及当前平台是否支持面板内升级。内核未就绪时为避免影响启动，不请求 GitHub。",
-            "inputSchema": empty_schema(),
+            "description": "读取当前版本、GitHub 最新版本、检查状态/诊断、是否可更新及当前平台是否支持面板内升级。默认在内核未就绪时跳过外联并保留旧缓存；传 refresh: true 可忽略缓存与就绪态强制重新检查。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "refresh": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "设为 true 时跳过本地缓存与内核就绪检查，立即联网探测最新版本"
+                    }
+                },
+                "additionalProperties": false
+            },
             "annotations": read_only(),
         },
         {

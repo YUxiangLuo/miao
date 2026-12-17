@@ -1,4 +1,5 @@
 import type { ApiResponse, VersionInfo } from '../types/api'
+import type { ResourceReadResult } from './useResources'
 import type { ToastTone } from './useApi'
 import { fetchJson } from './request'
 
@@ -14,9 +15,75 @@ export function versionsMatch(left: string, right: string): boolean {
   return normalizeVersionTag(left) === normalizeVersionTag(right)
 }
 
-export function describeVersionCheckResult(fresh: VersionInfo | undefined): { message: string; tone: ToastTone } {
+export function describeVersionCheckFailure(
+  info: Pick<VersionInfo, 'check_status' | 'check_error'> | undefined,
+  requestError = '',
+): string | null {
+  if (requestError) {
+    return `检查更新失败：${requestError}`
+  }
+  switch (info?.check_status) {
+    case 'rate_limited':
+      return 'GitHub 请求受限（当前出口 IP 配额已用尽），请稍后重试或切换代理节点'
+    case 'timeout':
+      return '连接 GitHub 检查更新超时，请检查当前代理节点或稍后重试'
+    case 'network_error':
+      return '检查更新失败（无法连接 GitHub），请检查代理连接后重试'
+    default:
+      return null
+  }
+}
+
+export function shouldRetryVersionCheck(
+  info: Pick<VersionInfo, 'check_status'>,
+  requestError: string,
+): boolean {
+  if (requestError) return true
+  return (
+    info.check_status === 'rate_limited'
+    || info.check_status === 'timeout'
+    || info.check_status === 'network_error'
+  )
+}
+
+function isResourceReadResult(
+  value: ResourceReadResult<VersionInfo> | VersionInfo | undefined,
+): value is ResourceReadResult<VersionInfo> {
+  return Boolean(value && typeof value === 'object' && 'status' in value)
+}
+
+export function describeVersionCheckResult(
+  result: ResourceReadResult<VersionInfo> | VersionInfo | undefined,
+): { message: string; tone: ToastTone } | null {
+  let fresh: VersionInfo | undefined
+  if (isResourceReadResult(result)) {
+    if (result.status === 'superseded') return null
+    if (result.status === 'error') {
+      return {
+        message: describeVersionCheckFailure(undefined, result.error) || '检查更新失败，请稍后重试',
+        tone: 'error',
+      }
+    }
+    fresh = result.data
+  } else {
+    fresh = result
+  }
+
   if (fresh?.has_update) {
+    if (fresh.stale) {
+      return {
+        message: `发现新版本 ${fresh.latest}（本次联网校验失败，当前展示上次缓存结果）`,
+        tone: 'info',
+      }
+    }
     return { message: `发现新版本 ${fresh.latest}`, tone: 'success' }
+  }
+  const failure = describeVersionCheckFailure(fresh)
+  if (failure) {
+    return { message: failure, tone: 'error' }
+  }
+  if (fresh?.check_status === 'skipped') {
+    return { message: '代理内核尚未就绪，就绪后将自动检查更新', tone: 'info' }
   }
   if (!fresh?.latest) {
     return { message: '暂未获取到最新版本信息，请稍后重试', tone: 'info' }

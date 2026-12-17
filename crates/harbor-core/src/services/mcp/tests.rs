@@ -270,6 +270,7 @@ async fn tool_arguments_are_validated_against_the_advertised_schema() {
     for (name, arguments, expected) in [
         ("test_delay", json!({"name": 123}), "string"),
         ("get_status", json!({"unexpected": true}), "unexpected"),
+        ("get_version_info", json!({"refresh": "yes"}), "boolean"),
         ("list_connections", json!({"limit": 501}), "500"),
     ] {
         let response = call(
@@ -284,6 +285,25 @@ async fn tool_arguments_are_validated_against_the_advertised_schema() {
         let message = response["result"]["content"][0]["text"].as_str().unwrap();
         assert!(message.contains("Invalid params"), "{message}");
         assert!(message.contains(expected), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn get_version_info_reports_skipped_when_stopped_and_accepts_refresh_flag() {
+    let state = state(Config::default());
+    for arguments in [json!({}), json!({ "refresh": false })] {
+        let response = call(
+            &state,
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "get_version_info", "arguments": arguments },
+            }),
+        )
+        .await;
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        let structured = &response["result"]["structuredContent"];
+        assert_eq!(structured["has_update"], false);
+        assert_eq!(structured["check_status"], "skipped");
     }
 }
 

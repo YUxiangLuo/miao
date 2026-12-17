@@ -38,7 +38,7 @@ pub use proxy::{LastProxy, SwitchProxyResult};
 
 #[cfg(any(not(windows), test))]
 pub use version::GitHubAsset;
-pub use version::{GitHubRelease, VersionInfo};
+pub use version::{GitHubRelease, VersionCheckStatus, VersionInfo};
 
 #[cfg(test)]
 mod typescript_contract {
@@ -103,6 +103,7 @@ mod typescript_contract {
         push_decl::<SubNodeInfo>(&mut output, &config);
         push_decl::<SubNodesInfo>(&mut output, &config);
         push_decl::<SetNodeDisabledRequest>(&mut output, &config);
+        push_decl::<VersionCheckStatus>(&mut output, &config);
         push_decl::<VersionInfo>(&mut output, &config);
         push_decl::<SubRequest>(&mut output, &config);
         push_decl::<VergeImportItem>(&mut output, &config);

@@ -5,6 +5,7 @@ import { getMotionPreference, setMotionPreference, type MotionPreference } from 
 import { Button } from '../components/ui'
 import { McpControl } from '../components/McpControl'
 import { formatUptime } from '../utils'
+import { describeVersionCheckFailure } from '../hooks/upgrade'
 import type { useAppController } from '../hooks/useAppController'
 import {
   ClockIcon,
@@ -33,6 +34,11 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
   const app = () => props.app
 
   const currentVersion = () => `v${(app().versionInfo().current || '未知').replace(/^v/, '')}`
+  const versionFailureHint = () => (
+    app().versionInfo().has_update
+      ? null
+      : describeVersionCheckFailure(app().versionInfo(), app().versionError())
+  )
 
   return (
     <>
@@ -150,9 +156,11 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 <div class="row-sub">
                   {app().upgrading() && app().upgradeMessage()
                     ? app().upgradeMessage()
-                    : app().versionInfo().upgrade_supported === false
-                      ? '前往 GitHub Release 下载最新安装包（覆盖安装前请先从托盘退出）'
-                      : '检查 GitHub Release 最新版本并支持在线无缝更新'}
+                    : versionFailureHint()
+                      ? versionFailureHint()
+                      : app().versionInfo().upgrade_supported === false
+                        ? '前往 GitHub Release 下载最新安装包（覆盖安装前请先从托盘退出）'
+                        : '检查 GitHub Release 最新版本并支持在线无缝更新'}
                 </div>
               </div>
             </div>

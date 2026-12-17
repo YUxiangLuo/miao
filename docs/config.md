@@ -119,5 +119,5 @@ Linux/OpenWrt 在 **`添加节点 → VPS 部署`** 通过系统 OpenSSH 客户�
 在 **`系统设置 → Model Context Protocol (MCP)`** 开启开关或配置 `mcp: true` 后启用 `http://<面板地址>/mcp`（关闭返回 404，开启时 `GET /mcp` 返回 405）。面板提供 Claude Code / Codex 添加命令及 `AGENTS.md` 片段一键复制（不自动改客户端配置）。
 
 - 协议：MCP `2025-11-25` Streamable HTTP（无 session、无 SSE）；客户端需先 `initialize` → `notifications/initialized`，后续请求带 `MCP-Protocol-Version`。
-- 工具集：通过 `tools/list` 获取（共 35 个工具），覆盖状态、连接/流量、启停、订阅、节点、规则、定时刷新、连通性检查、VPS 部署与升级；平台不支持的操作返回明确错误。
+- 工具集：通过 `tools/list` 获取（共 35 个工具），覆盖状态、连接/流量、启停、订阅、节点、规则、定时刷新、连通性检查、VPS 部署与升级（`get_version_info` 支持可选 `refresh: true` 强制刷新并返回检查诊断）；平台不支持的操作返回明确错误。
 - 安全边界：停服、删除、部署、关闭 MCP、升级等破坏性工具要求 `confirm: true`，调用前须经用户明确确认；订阅 URL、连接记录与 VPS 密码应保密。

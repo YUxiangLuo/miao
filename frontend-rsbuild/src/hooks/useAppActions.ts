@@ -575,8 +575,7 @@ export function useAppActions(data: AppData) {
       setCheckingVersion(true)
       try {
         const read = await data.fetchVersion(true)
-        const fresh = read.status === 'success' ? read.data : undefined
-        presentFeedback(describeVersionCheckResult(fresh))
+        presentFeedback(describeVersionCheckResult(read))
       } finally {
         setCheckingVersion(false)
       }

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(not(windows))]
 use futures::StreamExt;
@@ -13,27 +13,42 @@ use futures::StreamExt;
 use sha2::{Digest, Sha256};
 #[cfg(not(windows))]
 use tokio::io::AsyncWriteExt;
-#[cfg(not(windows))]
-use tokio::time::sleep;
-use tokio::time::Duration;
+use tokio::time::{sleep, Duration};
 #[cfg(not(windows))]
 use tracing::info;
 use tracing::{error, warn};
 
-use crate::error::{AppError, AppResult};
+#[cfg(any(not(windows), test))]
+use crate::error::AppError;
+use crate::error::AppResult;
 #[cfg(any(not(windows), test))]
 use crate::models::GitHubAsset;
-use crate::models::{GitHubRelease, VersionInfo};
+use crate::models::{GitHubRelease, VersionCheckStatus, VersionInfo};
+#[cfg(not(windows))]
 use crate::services::singbox::is_sing_box_running;
+use crate::services::singbox::kernel_status;
 #[cfg(not(windows))]
 use crate::services::singbox::{start_sing_internal, stop_sing_internal};
 #[cfg(not(windows))]
 use crate::state::UpgradeQuiescence;
-use crate::state::{AppState, VersionCache};
+use crate::state::{AppState, CachedRelease, VersionCache};
 use crate::VERSION;
 
-const CACHE_TTL: Duration = Duration::from_secs(300);
+const CACHE_TTL: Duration = Duration::from_secs(600);
 const GITHUB_RELEASES_PREFIX: &str = "https://github.com/YUxiangLuo/miao/releases/";
+const GITHUB_WEB_LATEST_URL: &str = "https://github.com/YUxiangLuo/miao/releases/latest";
+const GITHUB_API_LATEST_URL: &str = "https://api.github.com/repos/YUxiangLuo/miao/releases/latest";
+#[cfg(any(not(windows), test))]
+const GITHUB_API_TAG_PREFIX: &str = "https://api.github.com/repos/YUxiangLuo/miao/releases/tags/";
+const WEB_PROBE_MAX_ATTEMPTS: u32 = 2;
+#[cfg(not(test))]
+const PROBE_RETRY_DELAY: Duration = Duration::from_millis(300);
+#[cfg(test)]
+const PROBE_RETRY_DELAY: Duration = Duration::from_millis(10);
+#[cfg(any(not(windows), test))]
+const MAX_SHA256_SIDECAR_BYTES: usize = 4 * 1024;
+#[cfg(not(windows))]
+const MAX_UPGRADE_BINARY_BYTES: u64 = 128 * 1024 * 1024;
 #[cfg(not(windows))]
 const DOWNLOAD_MAX_ATTEMPTS: u32 = 3;
 #[cfg(not(windows))]
@@ -288,6 +303,20 @@ async fn download_binary_streaming_once(
         .error_for_status()
         .map_err(|e| AppError::context("Download HTTP error", e))?;
 
+    let expected_size = if expected_size > 0 {
+        expected_size
+    } else {
+        response.content_length().unwrap_or(0)
+    };
+    if expected_size > MAX_UPGRADE_BINARY_BYTES {
+        return Err(AppError::message(format!(
+            "Release binary size ({expected_size} bytes) exceeds safety limit ({MAX_UPGRADE_BINARY_BYTES} bytes)"
+        )));
+    }
+    if expected_size == 0 {
+        warn!("Asset size is unknown; size validation will rely on safety cap and SHA256");
+    }
+
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -295,10 +324,6 @@ async fn download_binary_streaming_once(
         .open(temp_path)
         .await
         .map_err(|e| AppError::context("Failed to create temp file", e))?;
-
-    if expected_size == 0 {
-        warn!("Asset size is 0; size validation will be skipped");
-    }
 
     let mut hasher = Sha256::new();
     let mut downloaded: u64 = 0;
@@ -309,6 +334,12 @@ async fn download_binary_streaming_once(
         let chunk: bytes::Bytes =
             chunk_result.map_err(|e| AppError::context("Download stream error", e))?;
         let n = chunk.len() as u64;
+        if downloaded + n > MAX_UPGRADE_BINARY_BYTES {
+            let _ = tokio::fs::remove_file(temp_path).await;
+            return Err(AppError::message(format!(
+                "Download exceeds safety limit ({MAX_UPGRADE_BINARY_BYTES} bytes)"
+            )));
+        }
         if expected_size > 0 && downloaded + n > expected_size {
             let _ = tokio::fs::remove_file(temp_path).await;
             return Err(AppError::message(format!(
@@ -396,51 +427,340 @@ async fn download_binary_streaming_retried(
     Err(last_err.expect("binary download retry loop"))
 }
 
-async fn fetch_latest_release_uncached(client: &reqwest::Client) -> AppResult<GitHubRelease> {
-    let release = client
-        .get("https://api.github.com/repos/YUxiangLuo/miao/releases/latest")
-        .timeout(Duration::from_secs(60))
-        .header("User-Agent", "harbor")
-        .send()
-        .await?
-        .error_for_status()
-        .map_err(|e| AppError::context("GitHub API returned error", e))?
-        .json::<GitHubRelease>()
-        .await?;
-
-    Ok(release)
+#[derive(Clone, Debug)]
+struct ReleaseEndpoints {
+    web_latest_url: String,
+    web_releases_prefix: String,
+    api_latest_url: String,
+    #[cfg(any(not(windows), test))]
+    api_tag_prefix: String,
 }
 
-async fn fetch_latest_release_with_refresh(
+impl ReleaseEndpoints {
+    fn github() -> Self {
+        Self {
+            web_latest_url: GITHUB_WEB_LATEST_URL.to_string(),
+            web_releases_prefix: GITHUB_RELEASES_PREFIX.to_string(),
+            api_latest_url: GITHUB_API_LATEST_URL.to_string(),
+            #[cfg(any(not(windows), test))]
+            api_tag_prefix: GITHUB_API_TAG_PREFIX.to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct VersionProbeError {
+    status: VersionCheckStatus,
+    message: String,
+}
+
+impl VersionProbeError {
+    fn new(status: VersionCheckStatus, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+}
+
+enum ApiFetchOutcome {
+    Fresh(CachedRelease),
+    NotModified,
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn header_str<'a>(headers: &'a reqwest::header::HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
+
+fn is_github_rate_limited(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    body_snippet: &str,
+) -> bool {
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return true;
+    }
+    if status != reqwest::StatusCode::FORBIDDEN {
+        return false;
+    }
+    header_str(headers, "x-ratelimit-remaining")
+        .map(str::trim)
+        .is_some_and(|remaining| remaining == "0")
+        || header_str(headers, "retry-after").is_some()
+        || body_snippet.to_ascii_lowercase().contains("rate limit")
+}
+
+/// 解析 `releases/latest` 的 302 `Location` 重定向，仅接受同源且路径为
+/// `<releases_prefix>tag/<semver>` 的目标，防止外部跳转或路径注入。
+fn parse_redirect_tag(location: &str, releases_prefix: &str) -> Option<(String, String)> {
+    let base = url::Url::parse(releases_prefix).ok()?;
+    let resolved = base.join(location.trim()).ok()?;
+    if resolved.scheme() != base.scheme()
+        || resolved.host_str() != base.host_str()
+        || resolved.port_or_known_default() != base.port_or_known_default()
+        || resolved.query().is_some()
+        || resolved.fragment().is_some()
+    {
+        return None;
+    }
+    let tag_prefix = format!("{releases_prefix}tag/");
+    let tag = resolved.as_str().strip_prefix(&tag_prefix)?;
+    if tag.is_empty() || tag.contains('/') || parse_semver_tag(tag).is_none() {
+        return None;
+    }
+    Some((tag.to_string(), resolved.to_string()))
+}
+
+async fn probe_latest_tag_via_redirect(
     client: &reqwest::Client,
+    endpoints: &ReleaseEndpoints,
+) -> Result<(String, String), VersionProbeError> {
+    let mut last_error =
+        VersionProbeError::new(VersionCheckStatus::NetworkError, "GitHub 发布页探测失败");
+
+    for attempt in 0..WEB_PROBE_MAX_ATTEMPTS {
+        if attempt > 0 {
+            sleep(PROBE_RETRY_DELAY).await;
+        }
+        let response = match client
+            .head(&endpoints.web_latest_url)
+            .header("User-Agent", "harbor")
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED => {
+                match client
+                    .get(&endpoints.web_latest_url)
+                    .header("User-Agent", "harbor")
+                    .send()
+                    .await
+                {
+                    Ok(get_resp) => get_resp,
+                    Err(err) => {
+                        last_error = classify_reqwest_error("连接 GitHub 发布页失败", err);
+                        continue;
+                    }
+                }
+            }
+            Ok(resp) => resp,
+            Err(err) => {
+                last_error = classify_reqwest_error("连接 GitHub 发布页失败", err);
+                continue;
+            }
+        };
+
+        let status = response.status();
+        if status.is_redirection() {
+            let location = header_str(response.headers(), "location").unwrap_or("");
+            return parse_redirect_tag(location, &endpoints.web_releases_prefix).ok_or_else(|| {
+                VersionProbeError::new(
+                    VersionCheckStatus::NetworkError,
+                    format!("GitHub 发布页重定向地址无效: {location}"),
+                )
+            });
+        }
+        if is_github_rate_limited(status, response.headers(), "") {
+            return Err(VersionProbeError::new(
+                VersionCheckStatus::RateLimited,
+                format!("GitHub 发布页请求受限 (HTTP {})", status.as_u16()),
+            ));
+        }
+        last_error = VersionProbeError::new(
+            VersionCheckStatus::NetworkError,
+            format!("GitHub 发布页返回异常状态 (HTTP {})", status.as_u16()),
+        );
+        if !status.is_server_error() {
+            break;
+        }
+    }
+
+    Err(last_error)
+}
+
+fn classify_reqwest_error(prefix: &str, err: reqwest::Error) -> VersionProbeError {
+    if err.is_timeout() {
+        VersionProbeError::new(VersionCheckStatus::Timeout, format!("{prefix}: 请求超时"))
+    } else {
+        VersionProbeError::new(VersionCheckStatus::NetworkError, format!("{prefix}: {err}"))
+    }
+}
+
+async fn fetch_release_via_api(
+    client: &reqwest::Client,
+    endpoints: &ReleaseEndpoints,
+    previous: Option<&CachedRelease>,
+) -> Result<ApiFetchOutcome, VersionProbeError> {
+    let mut request = client
+        .get(&endpoints.api_latest_url)
+        .header("User-Agent", "harbor")
+        .header("Accept", "application/vnd.github+json");
+    if let Some(etag) = previous.and_then(|cached| cached.etag.as_deref()) {
+        request = request.header("If-None-Match", etag);
+    }
+
+    let response = request
+        .send()
+        .await
+        .map_err(|err| classify_reqwest_error("请求 GitHub API 失败", err))?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_MODIFIED && previous.is_some() {
+        return Ok(ApiFetchOutcome::NotModified);
+    }
+
+    let headers = response.headers().clone();
+    let etag = header_str(&headers, "etag").map(str::to_string);
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        let snippet: String = body.chars().take(240).collect();
+        if is_github_rate_limited(status, &headers, &snippet) {
+            let remaining = header_str(&headers, "x-ratelimit-remaining").unwrap_or("unknown");
+            let reset = header_str(&headers, "x-ratelimit-reset").unwrap_or("unknown");
+            warn!(
+                status = status.as_u16(),
+                ratelimit_remaining = remaining,
+                ratelimit_reset = reset,
+                "GitHub API rate limit exceeded during version check"
+            );
+            return Err(VersionProbeError::new(
+                VersionCheckStatus::RateLimited,
+                format!("GitHub API 限流 (HTTP {})", status.as_u16()),
+            ));
+        }
+        return Err(VersionProbeError::new(
+            VersionCheckStatus::NetworkError,
+            format!("GitHub API 返回异常状态 (HTTP {})", status.as_u16()),
+        ));
+    }
+
+    let release = response.json::<GitHubRelease>().await.map_err(|err| {
+        VersionProbeError::new(
+            VersionCheckStatus::NetworkError,
+            format!("解析 GitHub API 响应失败: {err}"),
+        )
+    })?;
+    let html_url = release_page_url(&release, &endpoints.web_releases_prefix);
+    Ok(ApiFetchOutcome::Fresh(CachedRelease {
+        tag_name: release.tag_name.clone(),
+        html_url,
+        api_release: Some(release),
+        etag,
+    }))
+}
+
+fn choose_probe_error(
+    web_err: &VersionProbeError,
+    api_err: &VersionProbeError,
+) -> VersionProbeError {
+    if api_err.status == VersionCheckStatus::RateLimited {
+        return api_err.clone();
+    }
+    if web_err.status == VersionCheckStatus::Timeout
+        && api_err.status == VersionCheckStatus::Timeout
+    {
+        return web_err.clone();
+    }
+    if api_err.status == VersionCheckStatus::Timeout
+        || web_err.status == VersionCheckStatus::Timeout
+    {
+        return VersionProbeError::new(
+            VersionCheckStatus::Timeout,
+            format!("{}；降级校验失败：{}", web_err.message, api_err.message),
+        );
+    }
+    VersionProbeError::new(
+        api_err.status,
+        format!("{}；降级校验失败：{}", web_err.message, api_err.message),
+    )
+}
+
+async fn probe_and_update_cache(
     state: &Arc<AppState>,
+    endpoints: &ReleaseEndpoints,
     force_refresh: bool,
-) -> AppResult<GitHubRelease> {
+) -> Result<(CachedRelease, u64), VersionProbeError> {
+    let _singleflight = state.version_fetch_lock.lock().await;
+
     if !force_refresh {
         let cache = state.version_cache.load();
         if let (Some(release), Some(fetched_at)) = (&cache.release, cache.fetched_at) {
             if fetched_at.elapsed() < CACHE_TTL {
-                return Ok(release.clone());
+                return Ok((
+                    release.clone(),
+                    cache.checked_at_unix.unwrap_or_else(now_unix_secs),
+                ));
             }
         }
     }
 
-    let release = fetch_latest_release_uncached(client).await?;
-    state.version_cache.store(Arc::new(VersionCache {
-        release: Some(release.clone()),
-        fetched_at: Some(Instant::now()),
-    }));
-    Ok(release)
+    let previous_cache = state.version_cache.load();
+    let previous_release = previous_cache.release.as_ref();
+
+    let result =
+        match probe_latest_tag_via_redirect(&state.version_redirect_client, endpoints).await {
+            Ok((tag_name, html_url)) => {
+                // 保留同一 tag 已有的 API 元数据与 ETag，减少后续在线升级对 API 的额外请求。
+                let (api_release, etag) = match previous_release {
+                    Some(prev) if prev.tag_name == tag_name => {
+                        (prev.api_release.clone(), prev.etag.clone())
+                    }
+                    _ => (None, None),
+                };
+                Ok(CachedRelease {
+                    tag_name,
+                    html_url,
+                    api_release,
+                    etag,
+                })
+            }
+            Err(web_err) => {
+                warn!(
+                    status = ?web_err.status,
+                    error = %web_err.message,
+                    "GitHub web redirect version check failed; falling back to REST API"
+                );
+                match fetch_release_via_api(&state.version_api_client, endpoints, previous_release)
+                    .await
+                {
+                    Ok(ApiFetchOutcome::Fresh(cached)) => Ok(cached),
+                    Ok(ApiFetchOutcome::NotModified) => Ok(previous_release
+                        .expect("304 Not Modified only returned when previous cache exists")
+                        .clone()),
+                    Err(api_err) => Err(choose_probe_error(&web_err, &api_err)),
+                }
+            }
+        };
+
+    match result {
+        Ok(release) => {
+            let checked_at = now_unix_secs();
+            state.version_cache.store(Arc::new(VersionCache {
+                release: Some(release.clone()),
+                fetched_at: Some(Instant::now()),
+                checked_at_unix: Some(checked_at),
+            }));
+            Ok((release, checked_at))
+        }
+        Err(err) => {
+            warn!(
+                status = ?err.status,
+                error = %err.message,
+                "Failed to fetch latest release from GitHub"
+            );
+            // 保留历史已知版本与时间戳，防止已检出的更新提示凭空消失。
+            Err(err)
+        }
+    }
 }
 
-#[cfg(not(windows))]
-async fn invalidate_release_cache(state: &Arc<AppState>) {
-    state.version_cache.store(Arc::new(VersionCache {
-        release: None,
-        fetched_at: None,
-    }));
-}
-
+#[cfg(test)]
 pub async fn get_version_info(state: &Arc<AppState>) -> VersionInfo {
     get_version_info_with_refresh(state, false).await
 }
@@ -449,50 +769,143 @@ pub async fn get_version_info_with_refresh(
     state: &Arc<AppState>,
     force_refresh: bool,
 ) -> VersionInfo {
+    let endpoints = ReleaseEndpoints::github();
+    get_version_info_with_endpoints(state, force_refresh, &endpoints).await
+}
+
+async fn get_version_info_with_endpoints(
+    state: &Arc<AppState>,
+    force_refresh: bool,
+    endpoints: &ReleaseEndpoints,
+) -> VersionInfo {
     let current = current_version();
-    // Skip passive GitHub probes while the kernel is down (no TUN / likely no route).
+    let upgrade_supported = crate::platform::upgrade_supported();
+
+    // Skip passive GitHub probes until the data plane is actually ready
+    // (running alone is too early: TUN/DNS/route may still be activating).
     // Explicit manual checks (`force_refresh`) still attempt the lookup.
-    if !force_refresh && !is_sing_box_running(state).await {
-        return version_info_without_release(current);
+    if !force_refresh && !kernel_status(state).await.ready {
+        let cache = state.version_cache.load();
+        return project_cached_or_empty(
+            current,
+            &cache,
+            VersionCheckStatus::Skipped,
+            None,
+            &endpoints.web_releases_prefix,
+            upgrade_supported,
+        );
     }
 
-    match fetch_latest_release_with_refresh(&state.http_client, state, force_refresh).await {
-        Ok(release) => {
-            version_info_from_release(current, &release, crate::platform::upgrade_supported())
+    if !force_refresh {
+        let cache = state.version_cache.load();
+        if let (Some(release), Some(fetched_at)) = (&cache.release, cache.fetched_at) {
+            if fetched_at.elapsed() < CACHE_TTL {
+                return version_info_from_cached(
+                    current,
+                    release,
+                    &endpoints.web_releases_prefix,
+                    upgrade_supported,
+                    VersionCheckStatus::Ok,
+                    None,
+                    cache.checked_at_unix,
+                    false,
+                );
+            }
         }
-        Err(e) => {
-            warn!(error = %e, "Failed to fetch latest release from GitHub");
-            version_info_without_release(current)
+    }
+
+    match probe_and_update_cache(state, endpoints, force_refresh).await {
+        Ok((release, checked_at)) => version_info_from_cached(
+            current,
+            &release,
+            &endpoints.web_releases_prefix,
+            upgrade_supported,
+            VersionCheckStatus::Ok,
+            None,
+            Some(checked_at),
+            false,
+        ),
+        Err(err) => {
+            let cache = state.version_cache.load();
+            project_cached_or_empty(
+                current,
+                &cache,
+                err.status,
+                Some(err.message),
+                &endpoints.web_releases_prefix,
+                upgrade_supported,
+            )
         }
     }
 }
 
-fn release_page_url(release: &GitHubRelease) -> String {
+fn release_page_url(release: &GitHubRelease, releases_prefix: &str) -> String {
     if let Some(url) = release.html_url.as_deref() {
-        if url.starts_with(GITHUB_RELEASES_PREFIX) {
+        if url.starts_with(releases_prefix) {
             return url.to_string();
         }
     }
-    format!("{GITHUB_RELEASES_PREFIX}tag/{}", release.tag_name.trim())
+    format!("{releases_prefix}tag/{}", release.tag_name.trim())
 }
 
-fn version_info_from_release(
+fn canonical_asset_download_url(releases_prefix: &str, tag: &str, asset_name: &str) -> String {
+    format!("{releases_prefix}download/{}/{asset_name}", tag.trim())
+}
+
+fn project_cached_or_empty(
     current: String,
-    release: &GitHubRelease,
+    cache: &VersionCache,
+    status: VersionCheckStatus,
+    error: Option<String>,
+    releases_prefix: &str,
     upgrade_supported: bool,
 ) -> VersionInfo {
-    let latest = release.tag_name.clone();
+    if let Some(release) = &cache.release {
+        return version_info_from_cached(
+            current,
+            release,
+            releases_prefix,
+            upgrade_supported,
+            status,
+            error,
+            cache.checked_at_unix,
+            true,
+        );
+    }
+    version_info_without_release(current, status, error, upgrade_supported)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn version_info_from_cached(
+    current: String,
+    cached: &CachedRelease,
+    releases_prefix: &str,
+    upgrade_supported: bool,
+    check_status: VersionCheckStatus,
+    check_error: Option<String>,
+    checked_at_unix: Option<u64>,
+    stale: bool,
+) -> VersionInfo {
+    let latest = cached.tag_name.clone();
     let has_update = release_is_newer_than_current(&current, &latest);
     let download_url = if upgrade_supported {
         current_arch_asset_name().and_then(|asset_name| {
-            release
-                .assets
-                .iter()
-                .find(|asset| asset.name == asset_name)
-                .map(|asset| asset.browser_download_url.clone())
+            if let Some(api_release) = &cached.api_release {
+                api_release
+                    .assets
+                    .iter()
+                    .find(|asset| asset.name == asset_name)
+                    .map(|asset| asset.browser_download_url.clone())
+            } else {
+                Some(canonical_asset_download_url(
+                    releases_prefix,
+                    &latest,
+                    asset_name,
+                ))
+            }
         })
     } else {
-        Some(release_page_url(release))
+        Some(cached.html_url.clone())
     };
 
     VersionInfo {
@@ -501,7 +914,35 @@ fn version_info_from_release(
         has_update,
         download_url,
         upgrade_supported,
+        check_status: Some(check_status),
+        check_error,
+        checked_at_unix,
+        stale: stale.then_some(true),
     }
+}
+
+#[cfg(test)]
+fn version_info_from_release(
+    current: String,
+    release: &GitHubRelease,
+    upgrade_supported: bool,
+) -> VersionInfo {
+    let cached = CachedRelease {
+        tag_name: release.tag_name.clone(),
+        html_url: release_page_url(release, GITHUB_RELEASES_PREFIX),
+        api_release: Some(release.clone()),
+        etag: None,
+    };
+    version_info_from_cached(
+        current,
+        &cached,
+        GITHUB_RELEASES_PREFIX,
+        upgrade_supported,
+        VersionCheckStatus::Ok,
+        None,
+        None,
+        false,
+    )
 }
 
 #[cfg(not(windows))]
@@ -515,6 +956,197 @@ fn get_temp_binary_path() -> String {
         .join(format!("harbor-new-{pid}-{timestamp}"))
         .to_string_lossy()
         .into_owned()
+}
+
+#[cfg(any(not(windows), test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct UpgradeDownloadSpec {
+    url: String,
+    expected_size: u64,
+    expected_hex: String,
+    digest_source: &'static str,
+}
+
+#[cfg(any(not(windows), test))]
+fn parse_sha256_sidecar(body: &str, asset_name: &str) -> AppResult<String> {
+    let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+    let Some(line) = lines.next() else {
+        return Err(AppError::message("SHA256 checksum file is empty"));
+    };
+    if lines.next().is_some() {
+        return Err(AppError::message(
+            "SHA256 checksum file must contain a single entry",
+        ));
+    }
+    let mut parts = line.split_whitespace();
+    let Some(hex) = parts.next() else {
+        return Err(AppError::message("SHA256 checksum entry is missing digest"));
+    };
+    let Some(raw_name) = parts.next() else {
+        return Err(AppError::message(
+            "SHA256 checksum entry is missing asset filename",
+        ));
+    };
+    if parts.next().is_some() {
+        return Err(AppError::message(
+            "SHA256 checksum entry contains unexpected trailing tokens",
+        ));
+    }
+    let without_star = raw_name.strip_prefix('*').unwrap_or(raw_name);
+    let normalized_name = without_star.strip_prefix("./").unwrap_or(without_star);
+    if normalized_name != asset_name {
+        return Err(AppError::message(format!(
+            "SHA256 checksum filename mismatch: expected {asset_name}, got {raw_name}"
+        )));
+    }
+    if hex.len() != 64 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(AppError::message(
+            "SHA256 checksum entry is not a valid 64-char hex digest",
+        ));
+    }
+    Ok(hex.to_ascii_lowercase())
+}
+
+#[cfg(any(not(windows), test))]
+async fn fetch_release_by_tag_via_api(
+    client: &reqwest::Client,
+    endpoints: &ReleaseEndpoints,
+    tag: &str,
+) -> Result<GitHubRelease, VersionProbeError> {
+    let url = format!("{}{}", endpoints.api_tag_prefix, tag.trim());
+    let response = client
+        .get(&url)
+        .header("User-Agent", "harbor")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|err| classify_reqwest_error("请求 GitHub Release 元数据失败", err))?;
+
+    let status = response.status();
+    let headers = response.headers().clone();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        let snippet: String = body.chars().take(240).collect();
+        if is_github_rate_limited(status, &headers, &snippet) {
+            return Err(VersionProbeError::new(
+                VersionCheckStatus::RateLimited,
+                format!("GitHub API 限流 (HTTP {})", status.as_u16()),
+            ));
+        }
+        return Err(VersionProbeError::new(
+            VersionCheckStatus::NetworkError,
+            format!("GitHub API 返回异常状态 (HTTP {})", status.as_u16()),
+        ));
+    }
+
+    response.json::<GitHubRelease>().await.map_err(|err| {
+        VersionProbeError::new(
+            VersionCheckStatus::NetworkError,
+            format!("解析 GitHub Release 元数据失败: {err}"),
+        )
+    })
+}
+
+#[cfg(any(not(windows), test))]
+async fn fetch_sha256_sidecar_for_tag(
+    client: &reqwest::Client,
+    endpoints: &ReleaseEndpoints,
+    tag: &str,
+    asset_name: &str,
+) -> AppResult<UpgradeDownloadSpec> {
+    let sidecar_name = format!("{asset_name}.sha256");
+    let sidecar_url =
+        canonical_asset_download_url(&endpoints.web_releases_prefix, tag, &sidecar_name);
+    let response = client
+        .get(&sidecar_url)
+        .header("User-Agent", "harbor")
+        .send()
+        .await
+        .map_err(|e| AppError::context("Failed to fetch release SHA256 file", e))?
+        .error_for_status()
+        .map_err(|e| AppError::context("Release SHA256 file HTTP error", e))?;
+
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_SHA256_SIDECAR_BYTES as u64)
+    {
+        return Err(AppError::message(
+            "Release SHA256 file exceeds safety size limit",
+        ));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| AppError::context("Failed to read release SHA256 file", e))?;
+    if bytes.len() > MAX_SHA256_SIDECAR_BYTES {
+        return Err(AppError::message(
+            "Release SHA256 file exceeds safety size limit",
+        ));
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|e| AppError::message(format!("Release SHA256 file is not valid UTF-8: {e}")))?;
+    let expected_hex = parse_sha256_sidecar(text, asset_name)?;
+    Ok(UpgradeDownloadSpec {
+        url: canonical_asset_download_url(&endpoints.web_releases_prefix, tag, asset_name),
+        expected_size: 0,
+        expected_hex,
+        digest_source: "release .sha256 sidecar",
+    })
+}
+
+/// 优先使用 GitHub API 返回的 `assets[].digest` 与精确体积；当共享代理出口触发
+/// GitHub API `403/429` 限流（或 API 不可达）时，回退至同一锁定 tag 下的官方
+/// `<asset>.sha256` 校验文件，仍强制全量 SHA256 与 `--version` 校验。
+#[cfg(any(not(windows), test))]
+async fn resolve_upgrade_asset(
+    client: &reqwest::Client,
+    endpoints: &ReleaseEndpoints,
+    cached: &CachedRelease,
+    asset_name: &str,
+) -> AppResult<UpgradeDownloadSpec> {
+    if let Some(release) = &cached.api_release {
+        if release.tag_name == cached.tag_name {
+            let (binary, expected_hex) = binary_asset_and_digest(release, asset_name)?;
+            return Ok(UpgradeDownloadSpec {
+                url: binary.browser_download_url.clone(),
+                expected_size: binary.size,
+                expected_hex,
+                digest_source: "GitHub release API metadata",
+            });
+        }
+    }
+
+    match fetch_release_by_tag_via_api(client, endpoints, &cached.tag_name).await {
+        Ok(release) if release.tag_name == cached.tag_name => {
+            let (binary, expected_hex) = binary_asset_and_digest(&release, asset_name)?;
+            Ok(UpgradeDownloadSpec {
+                url: binary.browser_download_url.clone(),
+                expected_size: binary.size,
+                expected_hex,
+                digest_source: "GitHub release API metadata",
+            })
+        }
+        Ok(release) => Err(AppError::message(format!(
+            "GitHub API tag mismatch: expected {}, got {}",
+            cached.tag_name, release.tag_name
+        ))),
+        Err(api_err) => {
+            warn!(
+                tag = %cached.tag_name,
+                status = ?api_err.status,
+                error = %api_err.message,
+                "GitHub API metadata unavailable during upgrade; falling back to pinned .sha256 checksum file"
+            );
+            fetch_sha256_sidecar_for_tag(client, endpoints, &cached.tag_name, asset_name)
+                .await
+                .map_err(|sidecar_err| {
+                    AppError::message(format!(
+                        "{}; fallback checksum failed: {sidecar_err}",
+                        api_err.message
+                    ))
+                })
+        }
+    }
 }
 
 #[cfg(any(not(windows), test))]
@@ -751,38 +1383,47 @@ pub async fn upgrade_binary(state: &Arc<AppState>) -> AppResult<String> {
     }
     let guard = UpgradeGuard(state.clone());
 
-    invalidate_release_cache(state).await;
-    let release = fetch_latest_release_with_refresh(&state.http_client, state, true).await?;
+    let endpoints = ReleaseEndpoints::github();
+    let (cached_release, _) = probe_and_update_cache(state, &endpoints, true)
+        .await
+        .map_err(|err| AppError::message(err.message))?;
     let current = current_version();
-    if !release_is_newer_than_current(&current, &release.tag_name) {
+    if !release_is_newer_than_current(&current, &cached_release.tag_name) {
         return Ok("Already up to date".to_string());
     }
 
     let asset_name =
         current_arch_asset_name().ok_or_else(|| AppError::message("Unsupported architecture"))?;
-    let (binary_asset, expected_hex) = binary_asset_and_digest(&release, asset_name)?;
+    let download_spec = resolve_upgrade_asset(
+        &state.version_api_client,
+        &endpoints,
+        &cached_release,
+        asset_name,
+    )
+    .await?;
 
     let temp_path_buf = get_temp_binary_path();
     let temp_path = Path::new(&temp_path_buf);
 
     info!(
         from_version = %current,
-        to_version = %release.tag_name,
-        binary_url = %binary_asset.browser_download_url,
-        size_bytes = binary_asset.size,
+        to_version = %cached_release.tag_name,
+        binary_url = %download_spec.url,
+        size_bytes = download_spec.expected_size,
+        digest_source = download_spec.digest_source,
         "starting upgrade download"
     );
 
     download_binary_streaming_retried(
         &state.http_client,
-        &binary_asset.browser_download_url,
-        binary_asset.size,
-        &expected_hex,
+        &download_spec.url,
+        download_spec.expected_size,
+        &download_spec.expected_hex,
         temp_path,
     )
     .await?;
 
-    if let Err(err) = verify_temp_binary_executable(temp_path, &release.tag_name).await {
+    if let Err(err) = verify_temp_binary_executable(temp_path, &cached_release.tag_name).await {
         let _ = tokio::fs::remove_file(temp_path).await;
         return Err(err);
     }
@@ -811,7 +1452,7 @@ pub async fn upgrade_binary(state: &Arc<AppState>) -> AppResult<String> {
     info!("Stopping sing-box before upgrade...");
     stop_sing_internal(state).await;
 
-    if let Err(install_err) = install_staged_upgrade(&paths, &release.tag_name) {
+    if let Err(install_err) = install_staged_upgrade(&paths, &cached_release.tag_name) {
         return Err(
             recover_after_failed_install(state, &paths.staged, was_running, install_err).await,
         );
@@ -819,11 +1460,11 @@ pub async fn upgrade_binary(state: &Arc<AppState>) -> AppResult<String> {
 
     info!(
         from_version = %current,
-        to_version = %release.tag_name,
+        to_version = %cached_release.tag_name,
         "upgrade binary installed; restarting process"
     );
 
-    let new_version = release.tag_name.clone();
+    let new_version = cached_release.tag_name.clone();
     tokio::spawn(run_delayed_upgrade_handoff(
         guard,
         quiescence,
@@ -894,13 +1535,22 @@ fn current_arch_asset_name() -> Option<&'static str> {
     }
 }
 
-fn version_info_without_release(current: String) -> VersionInfo {
+fn version_info_without_release(
+    current: String,
+    check_status: VersionCheckStatus,
+    check_error: Option<String>,
+    upgrade_supported: bool,
+) -> VersionInfo {
     VersionInfo {
         current,
         latest: None,
         has_update: false,
         download_url: None,
-        upgrade_supported: crate::platform::upgrade_supported(),
+        upgrade_supported,
+        check_status: Some(check_status),
+        check_error,
+        checked_at_unix: None,
+        stale: None,
     }
 }
 

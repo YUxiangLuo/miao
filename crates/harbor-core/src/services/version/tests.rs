@@ -1,10 +1,25 @@
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
+use axum::{
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::IntoResponse,
+    routing::get,
+    Router,
+};
+
 use super::{
     binary_asset_and_digest, current_arch_asset_name, decide_pending_upgrade, get_version_info,
-    parse_semver_tag, release_is_newer_than_current, stdout_version_matches_release,
-    version_info_from_release, PendingUpgradeAction, UpgradePending,
+    get_version_info_with_endpoints, parse_redirect_tag, parse_semver_tag, parse_sha256_sidecar,
+    probe_and_update_cache, release_is_newer_than_current, resolve_upgrade_asset,
+    stdout_version_matches_release, version_info_from_release, PendingUpgradeAction,
+    ReleaseEndpoints, UpgradePending,
 };
-use crate::models::{Config, GitHubAsset, GitHubRelease};
+use crate::models::{Config, GitHubAsset, GitHubRelease, VersionCheckStatus};
 use crate::platform::upgrade_supported;
+use crate::state::{CachedRelease, VersionCache};
 use crate::test_support::app_state;
 
 #[cfg(not(windows))]
@@ -195,6 +210,408 @@ async fn version_info_skips_github_when_kernel_is_down() {
     assert!(!info.has_update);
     assert!(info.latest.is_none());
     assert!(info.download_url.is_none());
+    assert_eq!(info.check_status, Some(VersionCheckStatus::Skipped));
+    assert_eq!(info.stale, None);
+}
+
+#[test]
+fn parse_redirect_tag_validates_origin_path_and_semver() {
+    let prefix = "https://github.com/YUxiangLuo/miao/releases/";
+    assert_eq!(
+        parse_redirect_tag(
+            "https://github.com/YUxiangLuo/miao/releases/tag/v0.56.0",
+            prefix
+        ),
+        Some((
+            "v0.56.0".to_string(),
+            "https://github.com/YUxiangLuo/miao/releases/tag/v0.56.0".to_string()
+        ))
+    );
+    assert_eq!(
+        parse_redirect_tag("/YUxiangLuo/miao/releases/tag/v1.2.3", prefix),
+        Some((
+            "v1.2.3".to_string(),
+            "https://github.com/YUxiangLuo/miao/releases/tag/v1.2.3".to_string()
+        ))
+    );
+    for invalid in [
+        "https://evil.example.com/YUxiangLuo/miao/releases/tag/v0.56.0",
+        "http://github.com/YUxiangLuo/miao/releases/tag/v0.56.0",
+        "https://github.com/YUxiangLuo/miao/releases/tag/v0.56.0?foo=1",
+        "https://github.com/YUxiangLuo/miao/releases/tag/v0.56.0#top",
+        "https://github.com/YUxiangLuo/miao/releases/tag/v0.56.0/extra",
+        "https://github.com/YUxiangLuo/miao/releases/tag/not-semver",
+        "https://github.com/YUxiangLuo/miao/releases",
+        "",
+    ] {
+        assert_eq!(
+            parse_redirect_tag(invalid, prefix),
+            None,
+            "should reject {invalid}"
+        );
+    }
+}
+
+#[test]
+fn parse_sha256_sidecar_enforces_exact_format_and_filename() {
+    let digest = "ab".repeat(32);
+    let upper = "AB".repeat(32);
+    assert_eq!(
+        parse_sha256_sidecar(
+            &format!("{digest}  harbor-linux-amd64\n"),
+            "harbor-linux-amd64"
+        )
+        .unwrap(),
+        digest
+    );
+    assert_eq!(
+        parse_sha256_sidecar(
+            &format!("{upper} *harbor-linux-amd64"),
+            "harbor-linux-amd64"
+        )
+        .unwrap(),
+        digest
+    );
+    assert_eq!(
+        parse_sha256_sidecar(
+            &format!("{digest}  ./harbor-linux-arm64"),
+            "harbor-linux-arm64"
+        )
+        .unwrap(),
+        digest
+    );
+    for bad in [
+        "",
+        &digest,
+        &format!("{digest}  harbor-linux-arm64"),
+        "short  harbor-linux-amd64",
+        &format!("{}  harbor-linux-amd64", "g".repeat(64)),
+        &format!("{digest}  harbor-linux-amd64 extra"),
+        &format!("{digest}  harbor-linux-amd64\n{digest}  harbor-linux-arm64"),
+    ] {
+        assert!(
+            parse_sha256_sidecar(bad, "harbor-linux-amd64").is_err(),
+            "should reject sidecar: {bad:?}"
+        );
+    }
+}
+
+async fn spawn_mock_release_server(
+    router: Router,
+) -> (ReleaseEndpoints, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let base = format!("http://{addr}");
+    let endpoints = ReleaseEndpoints {
+        web_latest_url: format!("{base}/YUxiangLuo/miao/releases/latest"),
+        web_releases_prefix: format!("{base}/YUxiangLuo/miao/releases/"),
+        api_latest_url: format!("{base}/repos/YUxiangLuo/miao/releases/latest"),
+        api_tag_prefix: format!("{base}/repos/YUxiangLuo/miao/releases/tags/"),
+    };
+    (endpoints, handle)
+}
+
+#[tokio::test]
+async fn web_redirect_primary_detects_update_without_touching_api() {
+    let web_hits = Arc::new(AtomicUsize::new(0));
+    let api_hits = Arc::new(AtomicUsize::new(0));
+    let web_hits_c = web_hits.clone();
+    let api_hits_c = api_hits.clone();
+
+    let app = Router::new()
+        .route(
+            "/YUxiangLuo/miao/releases/latest",
+            get(move || {
+                let hits = web_hits_c.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    (
+                        StatusCode::FOUND,
+                        [(header::LOCATION, "/YUxiangLuo/miao/releases/tag/v99.1.0")],
+                    )
+                }
+            }),
+        )
+        .route(
+            "/repos/YUxiangLuo/miao/releases/latest",
+            get(move || {
+                let hits = api_hits_c.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::FORBIDDEN
+                }
+            }),
+        );
+    let (endpoints, server) = spawn_mock_release_server(app).await;
+    let state = app_state(Config::default());
+
+    let info = get_version_info_with_endpoints(&state, true, &endpoints).await;
+    assert_eq!(web_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(api_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(info.latest.as_deref(), Some("v99.1.0"));
+    assert!(info.has_update);
+    assert_eq!(info.check_status, Some(VersionCheckStatus::Ok));
+    assert_eq!(info.stale, None);
+    assert!(info.checked_at_unix.is_some());
+    assert!(info.download_url.is_some());
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn api_fallback_supports_etag_304_and_rate_limit_preserves_stale_cache() {
+    let api_calls = Arc::new(AtomicUsize::new(0));
+    let mode = Arc::new(AtomicUsize::new(0)); // 0=200+etag, 1=304, 2=403 rate limit
+    let api_calls_c = api_calls.clone();
+    let mode_c = mode.clone();
+
+    let app = Router::new()
+        .route(
+            "/YUxiangLuo/miao/releases/latest",
+            get(|| async { StatusCode::BAD_GATEWAY }),
+        )
+        .route(
+            "/repos/YUxiangLuo/miao/releases/latest",
+            get(move |headers: HeaderMap| {
+                let calls = api_calls_c.clone();
+                let mode = mode_c.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    match mode.load(Ordering::SeqCst) {
+                        0 => {
+                            let mut resp_headers = HeaderMap::new();
+                            resp_headers.insert(header::ETAG, HeaderValue::from_static("W/\"tag-99\""));
+                            (
+                                StatusCode::OK,
+                                resp_headers,
+                                serde_json::json!({
+                                    "tag_name": "v99.2.0",
+                                    "html_url": "https://github.com/YUxiangLuo/miao/releases/tag/v99.2.0",
+                                    "assets": []
+                                })
+                                .to_string(),
+                            )
+                                .into_response()
+                        }
+                        1 => {
+                            assert_eq!(
+                                headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()),
+                                Some("W/\"tag-99\"")
+                            );
+                            StatusCode::NOT_MODIFIED.into_response()
+                        }
+                        _ => {
+                            let mut resp_headers = HeaderMap::new();
+                            resp_headers.insert(
+                                header::HeaderName::from_static("x-ratelimit-remaining"),
+                                HeaderValue::from_static("0"),
+                            );
+                            (
+                                StatusCode::FORBIDDEN,
+                                resp_headers,
+                                r#"{"message":"API rate limit exceeded"}"#,
+                            )
+                                .into_response()
+                        }
+                    }
+                }
+            }),
+        );
+
+    let (endpoints, server) = spawn_mock_release_server(app).await;
+    let state = app_state(Config::default());
+
+    let first = get_version_info_with_endpoints(&state, true, &endpoints).await;
+    assert_eq!(first.latest.as_deref(), Some("v99.2.0"));
+    assert!(first.has_update);
+    assert_eq!(first.check_status, Some(VersionCheckStatus::Ok));
+    assert_eq!(first.stale, None);
+
+    // 304 Not Modified reuses cached release cleanly.
+    mode.store(1, Ordering::SeqCst);
+    let second = get_version_info_with_endpoints(&state, true, &endpoints).await;
+    assert_eq!(second.latest.as_deref(), Some("v99.2.0"));
+    assert!(second.has_update);
+    assert_eq!(second.check_status, Some(VersionCheckStatus::Ok));
+    assert_eq!(second.stale, None);
+
+    // 403 rate limit must NOT erase the previously detected update.
+    mode.store(2, Ordering::SeqCst);
+    let third = get_version_info_with_endpoints(&state, true, &endpoints).await;
+    assert_eq!(third.latest.as_deref(), Some("v99.2.0"));
+    assert!(third.has_update);
+    assert_eq!(third.stale, Some(true));
+    assert_eq!(third.check_status, Some(VersionCheckStatus::RateLimited));
+    assert!(third.check_error.is_some());
+
+    // Passive skip while kernel is down still preserves cached release as stale.
+    let passive = get_version_info_with_endpoints(&state, false, &endpoints).await;
+    assert_eq!(passive.latest.as_deref(), Some("v99.2.0"));
+    assert!(passive.has_update);
+    assert_eq!(passive.stale, Some(true));
+    assert_eq!(passive.check_status, Some(VersionCheckStatus::Skipped));
+
+    assert_eq!(api_calls.load(Ordering::SeqCst), 3);
+    server.abort();
+}
+
+#[tokio::test]
+async fn singleflight_coalesces_concurrent_cold_probes() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_c = hits.clone();
+    let app = Router::new().route(
+        "/YUxiangLuo/miao/releases/latest",
+        get(move || {
+            let hits = hits_c.clone();
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                (
+                    StatusCode::FOUND,
+                    [(header::LOCATION, "/YUxiangLuo/miao/releases/tag/v99.3.0")],
+                )
+            }
+        }),
+    );
+    let (endpoints, server) = spawn_mock_release_server(app).await;
+    let state = app_state(Config::default());
+
+    let mut tasks = Vec::new();
+    for _ in 0..5 {
+        let s = state.clone();
+        let ep = endpoints.clone();
+        tasks.push(tokio::spawn(async move {
+            probe_and_update_cache(&s, &ep, false).await
+        }));
+    }
+    for task in tasks {
+        let (cached, _) = task.await.unwrap().unwrap();
+        assert_eq!(cached.tag_name, "v99.3.0");
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn resolve_upgrade_asset_falls_back_to_sidecar_sha256_when_api_rate_limited() {
+    let expected_hex = "cd".repeat(32);
+    let sidecar_body = format!("{expected_hex}  harbor-linux-amd64\n");
+    let sidecar_hits = Arc::new(AtomicUsize::new(0));
+    let sidecar_hits_c = sidecar_hits.clone();
+
+    let app = Router::new()
+        .route(
+            "/repos/YUxiangLuo/miao/releases/tags/v99.4.0",
+            get(|| async {
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    header::HeaderName::from_static("x-ratelimit-remaining"),
+                    HeaderValue::from_static("0"),
+                );
+                (StatusCode::FORBIDDEN, headers, "API rate limit exceeded")
+            }),
+        )
+        .route(
+            "/YUxiangLuo/miao/releases/download/v99.4.0/harbor-linux-amd64.sha256",
+            get(move || {
+                let hits = sidecar_hits_c.clone();
+                let body = sidecar_body.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    (StatusCode::OK, body)
+                }
+            }),
+        );
+    let (endpoints, server) = spawn_mock_release_server(app).await;
+    let state = app_state(Config::default());
+    let cached = CachedRelease {
+        tag_name: "v99.4.0".to_string(),
+        html_url: format!("{}tag/v99.4.0", endpoints.web_releases_prefix),
+        api_release: None,
+        etag: None,
+    };
+
+    let spec = resolve_upgrade_asset(
+        &state.version_api_client,
+        &endpoints,
+        &cached,
+        "harbor-linux-amd64",
+    )
+    .await
+    .unwrap();
+    assert_eq!(sidecar_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(spec.expected_hex, expected_hex);
+    assert_eq!(spec.expected_size, 0);
+    assert_eq!(
+        spec.url,
+        format!(
+            "{}download/v99.4.0/harbor-linux-amd64",
+            endpoints.web_releases_prefix
+        )
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn resolve_upgrade_asset_prefers_api_digest_when_available() {
+    let api_hex = "ef".repeat(32);
+    let sidecar_hits = Arc::new(AtomicUsize::new(0));
+    let sidecar_hits_c = sidecar_hits.clone();
+    let api_payload = serde_json::json!({
+        "tag_name": "v99.5.0",
+        "assets": [{
+            "name": "harbor-linux-amd64",
+            "browser_download_url": "https://example.com/harbor-linux-amd64",
+            "size": 12345,
+            "digest": format!("sha256:{api_hex}")
+        }]
+    })
+    .to_string();
+
+    let app = Router::new()
+        .route(
+            "/repos/YUxiangLuo/miao/releases/tags/v99.5.0",
+            get(move || {
+                let body = api_payload.clone();
+                async move { (StatusCode::OK, body) }
+            }),
+        )
+        .route(
+            "/YUxiangLuo/miao/releases/download/v99.5.0/harbor-linux-amd64.sha256",
+            get(move || {
+                let hits = sidecar_hits_c.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
+            }),
+        );
+    let (endpoints, server) = spawn_mock_release_server(app).await;
+    let state = app_state(Config::default());
+    state.version_cache.store(Arc::new(VersionCache::default()));
+    let cached = CachedRelease {
+        tag_name: "v99.5.0".to_string(),
+        html_url: format!("{}tag/v99.5.0", endpoints.web_releases_prefix),
+        api_release: None,
+        etag: None,
+    };
+
+    let spec = resolve_upgrade_asset(
+        &state.version_api_client,
+        &endpoints,
+        &cached,
+        "harbor-linux-amd64",
+    )
+    .await
+    .unwrap();
+    assert_eq!(sidecar_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(spec.expected_hex, api_hex);
+    assert_eq!(spec.expected_size, 12345);
+    assert_eq!(spec.url, "https://example.com/harbor-linux-amd64");
+    server.abort();
 }
 
 #[test]

@@ -36,9 +36,18 @@ pub(super) fn response_data<T: Serialize>(response: CommandReply<T>) -> Result<J
     serde_json::to_value(data).map_err(|err| format!("序列化响应失败: {err}"))
 }
 
-pub(super) async fn get_version_info(state: &Arc<AppState>) -> Result<JsonValue, String> {
-    serde_json::to_value(crate::services::version::get_version_info(state).await)
-        .map_err(|err| format!("序列化版本信息失败: {err}"))
+pub(super) async fn get_version_info(
+    state: &Arc<AppState>,
+    args: &JsonValue,
+) -> Result<JsonValue, String> {
+    let force_refresh = args
+        .get("refresh")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    serde_json::to_value(
+        crate::services::version::get_version_info_with_refresh(state, force_refresh).await,
+    )
+    .map_err(|err| format!("序列化版本信息失败: {err}"))
 }
 
 pub(super) async fn start_service(

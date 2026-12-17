@@ -71,6 +71,10 @@ pub struct AppState {
     pub available_multipliers: RwLock<Vec<NodeMultiplier>>,
     pub initializing: AtomicBool,
     pub http_client: reqwest::Client,
+    /// 版本探测专用客户端（无空闲连接复用、带连接超时），避免 TUN 重建或节点切换后命中陈旧半开连接。
+    pub version_redirect_client: reqwest::Client,
+    pub version_api_client: reqwest::Client,
+    pub version_fetch_lock: Mutex<()>,
     pub version_cache: ArcSwap<VersionCache>, // 使用 ArcSwap 实现无锁读取
     #[cfg(not(windows))]
     pub upgrading: AtomicBool, // 防止并发升级
@@ -146,6 +150,19 @@ impl AppState {
             .timeout(std::time::Duration::from_secs(30))
             .no_proxy()
             .build()?;
+        let version_redirect_client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(4))
+            .timeout(std::time::Duration::from_secs(6))
+            .pool_max_idle_per_host(0)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .build()?;
+        let version_api_client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(4))
+            .timeout(std::time::Duration::from_secs(8))
+            .pool_max_idle_per_host(0)
+            .no_proxy()
+            .build()?;
 
         Ok(Self {
             config: RwLock::new(config),
@@ -176,10 +193,10 @@ impl AppState {
             available_multipliers: RwLock::new(Vec::new()),
             initializing: AtomicBool::new(true),
             http_client,
-            version_cache: ArcSwap::new(Arc::new(VersionCache {
-                release: None,
-                fetched_at: None,
-            })),
+            version_redirect_client,
+            version_api_client,
+            version_fetch_lock: Mutex::new(()),
+            version_cache: ArcSwap::new(Arc::new(VersionCache::default())),
             #[cfg(not(windows))]
             upgrading: AtomicBool::new(false),
             _temporary_profile: None,
@@ -271,11 +288,21 @@ pub struct SingBoxProcess {
     pub started_at: Instant,
 }
 
+/// 最近一次成功探测到的 Release 元数据
+#[derive(Clone, Debug)]
+pub struct CachedRelease {
+    pub tag_name: String,
+    pub html_url: String,
+    pub api_release: Option<GitHubRelease>,
+    pub etag: Option<String>,
+}
+
 /// 版本信息缓存
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct VersionCache {
-    pub release: Option<GitHubRelease>,
+    pub release: Option<CachedRelease>,
     pub fetched_at: Option<Instant>,
+    pub checked_at_unix: Option<u64>,
 }
 
 #[cfg(test)]

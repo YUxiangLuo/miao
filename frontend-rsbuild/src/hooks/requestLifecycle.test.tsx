@@ -8,6 +8,8 @@ import {
   shouldAutoTestCurrentNode,
   shouldEnterOnboarding,
   useAppData,
+  VERSION_POLL_INTERVAL,
+  VERSION_RETRY_DELAYS_MS,
 } from './useAppData'
 import { resolveAppScreenMode } from '../App'
 import { usePolling } from './usePolling'
@@ -272,4 +274,90 @@ it('evaluates startup, onboarding, and auto-probe gates without false positives'
   expect(shouldAutoTestCurrentNode({
     ready: true, initializing: false, currentNodeName: 'hk-1', isUrlTestGroup: false, lastAutoTestedNode: 'hk-1',
   })).toBe(false)
+})
+
+it('re-checks version automatically when kernel transitions to ready and retries transient failures', async () => {
+  rs.useFakeTimers()
+  let ready = false
+  let versionAttempt = 0
+  rs.stubGlobal('fetch', rs.fn(async (input: string) => {
+    if (input === '/api/status') {
+      return response({ success: true, data: statusMock({ running: ready, ready, data_revision: 1 }) })
+    }
+    if (input === '/api/clash/proxies') return response({ proxies: {} })
+    if (input === '/api/clash/connections') return response({ connections: [] })
+    if (input === '/api/version') {
+      versionAttempt += 1
+      if (!ready) {
+        return response({
+          success: true,
+          data: {
+            current: 'v0.55.1',
+            latest: null,
+            has_update: false,
+            download_url: null,
+            upgrade_supported: true,
+            check_status: 'skipped',
+          },
+        })
+      }
+      if (versionAttempt === 2) {
+        return response({
+          success: true,
+          data: {
+            current: 'v0.55.1',
+            latest: null,
+            has_update: false,
+            download_url: null,
+            upgrade_supported: true,
+            check_status: 'timeout',
+            check_error: 'timeout',
+          },
+        })
+      }
+      return response({
+        success: true,
+        data: {
+          current: 'v0.55.1',
+          latest: 'v0.56.0',
+          has_update: true,
+          download_url: 'https://github.com/YUxiangLuo/miao/releases/download/v0.56.0/harbor-linux-arm64',
+          upgrade_supported: true,
+          check_status: 'ok',
+        },
+      })
+    }
+    return response({ success: true, data: [] })
+  }))
+
+  const { result } = renderHook(() => useAppData())
+  flush()
+  await rs.advanceTimersByTimeAsync(0)
+  flush()
+
+  // Initial fetch while kernel not ready still populates current version.
+  expect(versionAttempt).toBe(1)
+  expect(result.versionInfo().current).toBe('v0.55.1')
+  expect(result.versionInfo().has_update).toBe(false)
+
+  // Once kernel becomes ready, version check runs automatically without manual refresh.
+  ready = true
+  await result.fetchStatus()
+  flush()
+  await rs.advanceTimersByTimeAsync(0)
+  flush()
+  expect(versionAttempt).toBe(2)
+  expect(result.versionInfo().check_status).toBe('timeout')
+
+  // Transient failure self-heals via bounded short backoff (60s) instead of waiting 30m.
+  await rs.advanceTimersByTimeAsync(VERSION_RETRY_DELAYS_MS[0])
+  flush()
+  expect(versionAttempt).toBe(3)
+  expect(result.versionInfo().has_update).toBe(true)
+  expect(result.versionInfo().latest).toBe('v0.56.0')
+
+  // Periodic polling keeps checking after 30 minutes.
+  await rs.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL)
+  flush()
+  expect(versionAttempt).toBeGreaterThanOrEqual(4)
 })

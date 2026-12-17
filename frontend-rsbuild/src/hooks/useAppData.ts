@@ -1,6 +1,7 @@
-import { createEffect, createMemo, createProjection, createSignal, onSettled } from 'solid-js'
+import { createEffect, createMemo, createProjection, createSignal, untrack } from 'solid-js'
 import { useToast, useApi } from './useApi'
 import { useStatus, useSubs, useNodes, useRules, useVersion, useTerminals, useAccessPorts } from './useResources'
+import { shouldRetryVersionCheck } from './upgrade'
 import {
   collectNodeProtocols,
   collectRuleTargetNodes,
@@ -117,6 +118,9 @@ export function shouldAutoTestCurrentNode(state: {
   return state.currentNodeName !== state.lastAutoTestedNode
 }
 
+export const VERSION_POLL_INTERVAL = 30 * 60 * 1000
+export const VERSION_RETRY_DELAYS_MS = [60_000, 300_000] as const
+
 export function useAppData() {
   const [activeNav, setActiveNav] = createSignal<ConsoleNavKey>('overview')
   const [nodesTab, setNodesTab] = createSignal<NodesTabKey>('pool')
@@ -208,7 +212,7 @@ export function useAppData() {
     connectionsError,
     fetchConnections,
   } = useConnections(isReady, clashApiBase)
-  const { versionInfo, fetchVersion } = useVersion()
+  const { versionInfo, versionError, versionCheckSeq, fetchVersion } = useVersion()
   const {
     delays,
     delayMeasuredAt,
@@ -327,9 +331,50 @@ export function useAppData() {
     liveTelemetryReady,
   )
 
-  onSettled(() => {
-    void fetchVersion()
-  })
+  let initialVersionLoaded = false
+  createEffect(
+    () => ({ loaded: statusLoaded(), ready: liveTelemetryReady() }),
+    ({ loaded, ready }) => {
+      if (!loaded) return
+      if (!ready && !initialVersionLoaded) {
+        initialVersionLoaded = true
+        void fetchVersion()
+      }
+      if (ready) {
+        initialVersionLoaded = true
+      }
+    },
+  )
+
+  usePolling(
+    () => [fetchVersion],
+    liveTelemetryReady,
+    VERSION_POLL_INTERVAL,
+  )
+
+  let versionRetryCount = 0
+  createEffect(
+    () => ({ ready: liveTelemetryReady(), seq: versionCheckSeq() }),
+    ({ ready, seq }) => {
+      if (!ready || seq === 0) {
+        versionRetryCount = 0
+        return
+      }
+      const info = untrack(versionInfo)
+      const err = untrack(versionError)
+      if (!shouldRetryVersionCheck(info, err)) {
+        versionRetryCount = 0
+        return
+      }
+      if (versionRetryCount >= VERSION_RETRY_DELAYS_MS.length) return
+      const delay = VERSION_RETRY_DELAYS_MS[versionRetryCount]
+      const timer = window.setTimeout(() => {
+        versionRetryCount += 1
+        void fetchVersion()
+      }, delay)
+      return () => window.clearTimeout(timer)
+    },
+  )
 
   let previousStatusWarnings = new Set<string>()
   const statusWarningToastIds = new Map<string, number>()
@@ -428,6 +473,7 @@ export function useAppData() {
     connectionsError,
     fetchConnections,
     versionInfo,
+    versionError,
     fetchVersion,
     delays: mergedDelays,
     delayMeasuredAt: mergedMeasuredAt,

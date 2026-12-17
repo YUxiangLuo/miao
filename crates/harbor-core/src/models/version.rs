@@ -1,5 +1,16 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VersionCheckStatus {
+    Ok,
+    Skipped,
+    RateLimited,
+    Timeout,
+    NetworkError,
+}
+
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct VersionInfo {
@@ -8,9 +19,21 @@ pub struct VersionInfo {
     pub has_update: bool,
     pub download_url: Option<String>,
     pub upgrade_supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub check_status: Option<VersionCheckStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub check_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub checked_at_unix: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub stale: Option<bool>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct GitHubRelease {
     pub tag_name: String,
     #[serde(default)]
@@ -18,7 +41,7 @@ pub struct GitHubRelease {
     pub assets: Vec<GitHubAsset>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct GitHubAsset {
     pub name: String,
     pub browser_download_url: String,

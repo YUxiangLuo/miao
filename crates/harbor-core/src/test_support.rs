@@ -86,10 +86,7 @@ pub fn install_fake_kernel(state: &AppState) {
 pub async fn reset_version_cache(state: &Arc<AppState>) {
     state
         .version_cache
-        .store(Arc::new(crate::state::VersionCache {
-            release: None,
-            fetched_at: None,
-        }));
+        .store(Arc::new(crate::state::VersionCache::default()));
 }
 
 pub async fn test_app(config: Config) -> Router {

@@ -281,7 +281,7 @@ async fn handle_tool_call(
 ) -> Result<JsonValue, String> {
     match name {
         "get_status" => tool_get_status(state).await,
-        "get_version_info" => panel::get_version_info(state).await,
+        "get_version_info" => panel::get_version_info(state, args).await,
         "start_service" => panel::start_service(state, args).await,
         "stop_service" => panel::stop_service(state, args).await,
         "list_subscriptions" => panel::list_subscriptions(state).await,

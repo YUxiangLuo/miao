@@ -121,7 +121,9 @@ stale_disabled: Array<string>, };
 
 export type SetNodeDisabledRequest = { sub: string, name: string, disabled: boolean, };
 
-export type VersionInfo = { current: string, latest: string | null, has_update: boolean, download_url: string | null, upgrade_supported: boolean, };
+export type VersionCheckStatus = "ok" | "skipped" | "rate_limited" | "timeout" | "network_error";
+
+export type VersionInfo = { current: string, latest: string | null, has_update: boolean, download_url: string | null, upgrade_supported: boolean, check_status?: VersionCheckStatus, check_error?: string, checked_at_unix?: number, stale?: boolean, };
 
 export type SubRequest = { url: string, };
 

@@ -174,6 +174,43 @@ it('forces cache refresh on manual version check and opens release page on Windo
   expect(result.toasts().at(-1)?.message).toContain('已在浏览器打开下载页')
 })
 
+it('reports explicit rate-limit and network failure feedback on manual version check', async () => {
+  let mode: 'rate_limited' | 'error' = 'rate_limited'
+  const { result } = setup((url) => {
+    if (url === '/api/version?refresh=1') {
+      if (mode === 'rate_limited') {
+        return response({
+          success: true,
+          data: {
+            current: 'v0.55.1',
+            latest: null,
+            has_update: false,
+            download_url: null,
+            upgrade_supported: true,
+            check_status: 'rate_limited',
+            check_error: 'GitHub API 限流 (HTTP 403)',
+          },
+        })
+      }
+      return Promise.reject(new TypeError('Failed to fetch'))
+    }
+  })
+  await waitFor(() => expect(result.firstLoadDone()).toBe(true))
+
+  await result.handleUpgradeClick()
+  expect(result.toasts().at(-1)).toMatchObject({
+    tone: 'error',
+    message: expect.stringContaining('GitHub 请求受限'),
+  })
+
+  mode = 'error'
+  await result.handleUpgradeClick()
+  expect(result.toasts().at(-1)).toMatchObject({
+    tone: 'error',
+    message: expect.stringContaining('检查更新失败：Failed to fetch'),
+  })
+})
+
 it('keeps a dismissed status warning closed across polls with changing uptime and retry countdown', async () => {
   const warning = '订阅刷新失败，继续使用当前配置；已结束启动重试，每 30 分钟后台重试，也可手动刷新'
   let uptime = 100

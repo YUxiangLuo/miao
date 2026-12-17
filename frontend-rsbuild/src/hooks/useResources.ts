@@ -48,7 +48,14 @@ export function normalizeStatusData(value: StatusData): StatusData {
   return { ...value, ready, phase: value.phase ?? fallbackPhase }
 }
 
-function useResource<T>(path: string, initial: T, revision: Accessor<number> = () => 0) {
+export const VERSION_TIMEOUT_MS = 25_000
+
+function useResource<T>(
+  path: string,
+  initial: T,
+  revision: Accessor<number> = () => 0,
+  timeout?: number,
+) {
   const [box, setBox] = createSignal({ value: initial })
   const data: Accessor<T> = () => box().value
   const [readRevision, setReadRevision] = createSignal<number | undefined>(undefined)
@@ -56,13 +63,14 @@ function useResource<T>(path: string, initial: T, revision: Accessor<number> = (
   const [settled, setSettled] = createSignal(false)
   const [failures, setFailures] = createSignal(0)
   const [error, setError] = createSignal('')
+  const [completedSeq, setCompletedSeq] = createSignal(0)
   const { begin } = useLatestRequest()
 
   const refresh = async (overridePath?: string): Promise<ResourceReadResult<T>> => {
     const requestRevision = untrack(revision)
     const request = begin()
     try {
-      const payload = await fetchJson<ApiResponse<T>>(overridePath ?? path, { signal: request.signal })
+      const payload = await fetchJson<ApiResponse<T>>(overridePath ?? path, { signal: request.signal }, timeout)
       if (!request.isCurrent()) return { status: 'superseded' }
       if (!payload.success || payload.data == null) throw new Error(payload.message || '请求失败')
       const next = payload.data
@@ -71,12 +79,14 @@ function useResource<T>(path: string, initial: T, revision: Accessor<number> = (
       setReadRevision(requestRevision)
       setFailures(0)
       setError('')
+      setCompletedSeq((seq) => seq + 1)
       return { status: 'success', data: next }
     } catch (cause) {
       if (!request.isCurrent()) return { status: 'superseded' }
       const message = cause instanceof Error ? cause.message : String(cause)
       setFailures((count) => count + 1)
       setError(message)
+      setCompletedSeq((seq) => seq + 1)
       return { status: 'error', error: message }
     } finally {
       if (request.isCurrent()) setSettled(true)
@@ -85,7 +95,7 @@ function useResource<T>(path: string, initial: T, revision: Accessor<number> = (
 
   const current = createMemo(() => readRevision() === revision())
 
-  return { data, loaded, settled, failures, error, refresh, current }
+  return { data, loaded, settled, failures, error, completedSeq, refresh, current }
 }
 
 export function useStatus() {
@@ -144,11 +154,16 @@ const INITIAL_VERSION: VersionInfo = {
 }
 
 export function useVersion() {
-  const resource = useResource('/api/version', INITIAL_VERSION)
+  const resource = useResource('/api/version', INITIAL_VERSION, () => 0, VERSION_TIMEOUT_MS)
   const fetchVersion = (forceRefresh = false) => resource.refresh(
     forceRefresh ? '/api/version?refresh=1' : '/api/version',
   )
-  return { versionInfo: resource.data, fetchVersion }
+  return {
+    versionInfo: resource.data,
+    versionError: resource.error,
+    versionCheckSeq: resource.completedSeq,
+    fetchVersion,
+  }
 }
 
 /**
