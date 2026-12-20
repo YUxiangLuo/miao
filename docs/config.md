@@ -1,6 +1,6 @@
 # 配置参考
 
-启动时优先读取可执行文件旁的 `config.yaml`，否则使用[平台默认路径](profiles.md#文件位置)。文件不存在也能启动，可在面板向导中完成配置。面板与 MCP 无鉴权，访问边界见[平台说明](platforms.md#访问与持久化)。
+启动时优先读取可执行文件旁的 `config.yaml`，否则使用[平台默认路径](profiles.md#文件位置)。文件不存在也能启动，可在面板向导中完成配置。面板无鉴权，访问边界见[平台说明](platforms.md#访问与持久化)。
 
 ## 命令行启动
 
@@ -42,7 +42,6 @@ access_ports:  # 局域网独立 HTTP/SOCKS5 代理端口（mixed 入站）
     password: "secret"
 
 # 以下均可选；node_select / max_multiplier / route_mode 为易变层缺失时的启动默认值
-mcp: false
 node_select: manual  # manual | fastest_hk | fastest_jp | fastest_tw | fastest_sg | fastest_us
 max_multiplier: null  # 不限，或正十进制数（如 2.5）
 route_mode: rule  # rule | global
@@ -60,12 +59,12 @@ scheduled_refresh:
 3. **独立代理端口**（`access_ports` 的 `access-port:<id>` 入站 → 绑定出口；出口不可用时原位 `reject`）
 4. **中国大陆直连**（`chinasite` / `chinaip` → `direct`）
 5. **自定义规则**（按添加顺序；可填 `proxy`、`direct`、`reject` 或节点 tag。引用缺失/禁用节点时原位改为 `reject`，保留原规则，节点恢复后自动恢复）
-6. **订阅 URL 主机直连**（精确域名/IP → `direct`，避免失效默认代理阻断订阅刷新；可被前置自定义规则覆盖）
+6. **订阅 URL 主机与 DeepSeek API 直连引导**（订阅精确域名/IP 与内置 `api.deepseek.com` → `direct`，避免失效默认代理阻断订阅刷新或锁死内置 AI 救砖；可被前置自定义规则显式覆盖）
 7. **默认代理**（`proxy`）
 
-DNS 规则同步镜像上述策略：**独立代理端口 DNS（直连绑定出口或 `reject`）→ 大陆域名直连（`rule` 模式）→ 可镜像的自定义规则（每个指定节点使用独立 `custom-node-dns:<tag>` DoH 服务，避免节点变动或规则重排串用缓存）→ 订阅主机 `local` DNS → 默认远程 DoH**。
+DNS 规则同步镜像上述策略：**独立代理端口 DNS（直连绑定出口或 `reject`）→ 大陆域名直连（`rule` 模式）→ 可镜像的自定义规则（每个指定节点使用独立 `custom-node-dns:<tag>` DoH 服务，避免节点变动或规则重排串用缓存）→ 订阅主机与 `api.deepseek.com` `local` DNS → 默认远程 DoH**。
 
-显式切换 **`global`** 模式仅移除内置私网与大陆直连（第 2、4 步及大陆直连 DNS），独立代理端口、自定义规则与订阅主机直连均保留。
+显式切换 **`global`** 模式仅移除内置私网与大陆直连（第 2、4 步及大陆直连 DNS），独立代理端口、自定义规则、订阅主机与 `api.deepseek.com` 直连均保留。
 
 > 离线 `reject` 熔断由运行中的内核执行；主动停服或删除最后一个可用来源导致停服后，规则无法拦截系统流量。
 
@@ -86,7 +85,7 @@ DNS 规则同步镜像上述策略：**独立代理端口 DNS（直连绑定出�
 
 - **SOCKS5**：支持 `手动配置` 填写或 `粘贴链接` 导入 `socks5://user:pass@host:1080#名称`、`socks://...`、`host:1080:user:pass`（每行一条，特殊字符需 URL 编码，IPv6 加方括号）；用户名与密码须同填或同空（1–255 字节）。Clash YAML 订阅支持 `type: socks5`（不支持 SOCKS5 over TLS；`udp: false` 仅启 TCP）。底层生成 sing-box `type: socks, version: "5"`。
 - **前置跳板（`detour`）**：手动节点 JSON 与 `手动配置` 面板均支持指定前置节点 tag；禁止填写 `proxy`/`direct`/`reject`、禁止自引用或成环。当前置节点缺失或被禁用时，仅排除受影响节点及其依赖链（不阻塞其他可用节点），同时熔断绑定到它们的规则与端口；原始配置保留，前置恢复后自动恢复。
-- **测速超时**：面板与 MCP 手动测速给予 8 秒探测、10 秒 HTTP 上限，兼容链式中转额外握手耗时。
+- **测速超时**：面板与内置 AI 助手手动测速给予 8 秒探测、10 秒 HTTP 上限，兼容链式中转额外握手耗时。
 
 ## 节点选择与倍率过滤
 
@@ -99,12 +98,12 @@ DNS 规则同步镜像上述策略：**独立代理端口 DNS（直连绑定出�
 
 - **启动与后台恢复**：存在兼容缓存、订阅快照或手动节点时先本地启核再后台刷新，失败按指数退避自动重试并最终转 30 分钟低频重试；无可用节点时转 30 分钟等待更新。详细状态语义见[订阅刷新与恢复](runtime-state.md#订阅刷新与恢复)。
 - **禁用节点**：在 **`代理节点 → 节点源管理`** 打开订阅详情即可禁用/启用节点。禁用集存于 `volatile.yaml`（按「订阅 URL + 节点名」匹配，同名连坐；Linux/OpenWrt 重启清空）；不允许禁用后导致全部可用节点为空。
-- **定时刷新**：在 **`代理节点 → 节点源管理`** 或 **`系统设置 → 订阅定时刷新`**（或 MCP `set_scheduled_refresh`）配置。按**运行主机本地时区**解析 `HH:MM`（最多 24 个），热生效不重启内核；仅在 Harbor 进程存活时触发，内核停止时仅更新配置不自动启核。全部失败或忙碌时按 1/5/15 分钟重试（最多 3 次且不跨下次计划）。
+- **定时刷新**：在 **`代理节点 → 节点源管理`**、**`系统设置 → 订阅定时刷新`** 或内置 AI 助手中配置。按**运行主机本地时区**解析 `HH:MM`（最多 24 个），热生效不重启内核；仅在 Harbor 进程存活时触发，内核停止时仅更新配置不自动启核。全部失败或忙碌时按 1/5/15 分钟重试（最多 3 次且不跨下次计划）。
 - **删除订阅**：优先从剩余订阅的已接受快照本地筛选，不强制联网；无可用本地材料时才拉取剩余订阅。若确认剩余来源无可用节点，会清理旧运行配置并停服（保留快照以便重新启用禁用节点）；全部拉取失败且无可用缓存/手动节点时保留旧配置并报错。
 
 ## 连接检查
 
-在 **`实时连接`**、REST `POST /api/connectivity` 与 MCP `test_connectivity` 均可触发：从 **Harbor 主机**发起单次 HTTP/HTTPS `HEAD` 请求（5 秒超时，忽略 `HTTP_PROXY`/`HTTPS_PROXY`，仍可能经系统 TUN），不修改配置。`success` 仅表示收到响应，需结合 `http_status` 与 `error_kind`（`timeout` / `connect` / `request`）判断。
+在 **`实时连接`**、REST `POST /api/connectivity` 与内置 AI 助手 `test_connectivity` 均可触发：从 **Harbor 主机**发起单次 HTTP/HTTPS `HEAD` 请求（5 秒超时，忽略 `HTTP_PROXY`/`HTTPS_PROXY`，仍可能经系统 TUN），不修改配置。`success` 仅表示收到响应，需结合 `http_status` 与 `error_kind`（`timeout` / `connect` / `request`）判断。
 
 ## VPS 一键部署（仅非 Windows）
 
@@ -114,10 +113,10 @@ Linux/OpenWrt 在 **`添加节点 → VPS 部署`** 通过系统 OpenSSH 客户�
 - 认证方式：仅支持 **root 密码 + SSH 22 端口**，密码仅用于本次连接、不落盘；Hysteria2 监听 **543/UDP**（需在防火墙/安全组放行），二进制按官方校验清单验签后安装。
 - 认证失败可在弹窗查看[排障步骤](../crates/harbor-core/src/services/vps/ssh-auth-help.txt)；主机密钥变更请核对服务商指纹后更新运行账户的 `known_hosts`。
 
-## MCP（AI Agent 接入）
+## 内置 DeepSeek AI 助手
 
-在 **`系统设置 → Model Context Protocol (MCP)`** 开启开关或配置 `mcp: true` 后启用 `http://<面板地址>/mcp`（关闭返回 404，开启时 `GET /mcp` 返回 405）。面板提供 Claude Code / Codex 添加命令及 `AGENTS.md` 片段一键复制（不自动改客户端配置）。
+面板右侧提供无遮罩并排停靠的 **内置 AI 助手**（快捷键 `Ctrl+J` / `⌘J`，窄屏自动切换为浮层抽屉），也支持从全局熔断/告警横幅点击 **`AI 排查`** 一键联动诊断；对外 `/mcp` 端点已下线，不再暴露外部 Agent 端口。
 
-- 协议：MCP `2025-11-25` Streamable HTTP（无 session、无 SSE）；客户端需先 `initialize` → `notifications/initialized`，后续请求带 `MCP-Protocol-Version`。
-- 工具集：通过 `tools/list` 获取（共 35 个工具），覆盖状态、连接/流量、启停、订阅、节点、规则、定时刷新、连通性检查、VPS 部署与升级（`get_version_info` 支持可选 `refresh: true` 强制刷新并返回检查诊断）；平台不支持的操作返回明确错误。
-- 安全边界：停服、删除、部署、关闭 MCP、升级等破坏性工具要求 `confirm: true`，调用前须经用户明确确认；订阅 URL、连接记录与 VPS 密码应保密。
+- **按需伴生引擎与闪存保护**：主二进制不内嵌 AI 运行时；首次启用时从同版本 GitHub Release 按宿主架构与 C 库（`windows-amd64`、`linux-{amd64,arm64}-{glibc,musl}`）一键下载校验 `.zst` 压缩包并落盘至持久化目录（目标分区剩余空间 `< 200 MiB` 时拒绝在线下载以保护软路由闪存，亦支持离线手动放置）。引擎仅在发起对话或操作审批时拉起，当前回合后台跑完、闲置 **5 分钟**自动退出（常驻内存 `0 MB`，后台零 Token 消耗）。
+- **官方 DeepSeek BYOK 与双模型**：使用用户自备的官方 DeepSeek API Key（`https://api.deepseek.com`），默认采用 `deepseek-chat`，输入框左下角可一键开启 **`深度思考`**（`deepseek-reasoner`）并展示可折叠思考过程；Key 以 `0600` 权限独立存放在私有 `ai-secret.json`（不写入 `config.yaml`，不经命令行参数传递）。
+- **持久化单一会话与高危挂起确认**：基于 `pi-durable` + `bun:sqlite`（WAL）维护单一连续对话流，覆盖状态/纯代理流量诊断、批量测速选路、订阅与 8 种协议分享链接混杂文本提取导入、局域网设备专席（`terminals`）、独立代理端口（`access_ports`）与规则管理。常规调优直接执行并实时刷新左侧界面；仅对**停服、删除订阅/节点/端口/规则/设备档案、VPS 部署与系统升级**共 8 类破坏性操作挂起展示确认卡片（支持进程休眠后从 SQLite 断点恢复执行）。

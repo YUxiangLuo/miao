@@ -101,6 +101,21 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   padding-top: 44px;
 }
 
+@media (min-width: 1120px) {
+  html[data-desktop-shell="frameless"] .app-layout.has-ai-docked .workspace-topbar,
+  html[data-desktop-shell="frameless"] .app-layout.has-ai-docked .page-header {
+    padding-right: 0;
+  }
+
+  html[data-desktop-shell="frameless"] .ai-drawer.is-docked .ai-drawer-header {
+    padding-right: 136px;
+  }
+}
+
+html[data-desktop-shell="frameless"] .ai-drawer.is-overlay .ai-drawer-header {
+  padding-top: 38px;
+}
+
 .app-layout {
   min-height: 100vh;
   display: flex;
@@ -136,7 +151,58 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
 .sidebar-footer {
   display: flex;
   flex-direction: column;
+  gap: 8px;
   min-width: 0;
+}
+
+.sidebar-ai-btn {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  color: var(--color-foreground);
+  font-size: var(--text-table);
+  font-weight: 550;
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color var(--duration-micro) var(--motion-ease-productive),
+    border-color var(--duration-micro) var(--motion-ease-productive),
+    color var(--duration-micro) var(--motion-ease-productive),
+    box-shadow var(--duration-micro) var(--motion-ease-productive);
+}
+
+.sidebar-ai-btn:hover {
+  border-color: var(--color-primary-border);
+  background-color: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.sidebar-ai-btn.active {
+  border-color: var(--color-primary-border);
+  background-color: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.1);
+}
+
+.sidebar-ai-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sidebar-ai-main svg {
+  color: var(--color-primary);
+  flex-shrink: 0;
 }
 
 .sidebar-brand {
@@ -420,6 +486,8 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
+  container-name: workspace;
 }
 
 .app-content {
@@ -568,6 +636,63 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   width: 36px;
   height: 36px;
   border-radius: var(--radius-lg);
+}
+
+.mobile-ai-trigger {
+  position: relative;
+}
+
+.mobile-ai-trigger.active {
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  color: var(--color-primary);
+}
+
+.mobile-ai-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+/* Non-Modal Docked Right Copilot Drawer (>= 1120px) & Narrow Overlay Drawer (< 1120px) */
+.ai-drawer {
+  background-color: var(--color-surface);
+  color: var(--color-foreground);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ai-drawer.is-docked {
+  width: 420px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  border-left: 1px solid var(--color-border);
+  box-shadow: -6px 0 20px -12px rgba(15, 23, 42, 0.08);
+  z-index: var(--z-sticky);
+}
+
+.ai-drawer-scrim {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  z-index: calc(var(--z-sheet) - 1);
+}
+
+.ai-drawer.is-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(420px, 100vw);
+  z-index: var(--z-sheet);
+  border-left: 1px solid var(--color-border);
+  box-shadow: var(--shadow-lg);
 }
 
 .mobile-dock {

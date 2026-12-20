@@ -3,7 +3,7 @@ use crate::models::{
 };
 use crate::state::AppState;
 
-/// Shared configuration projection for REST and MCP status responses.
+/// Shared configuration projection for status responses.
 /// `node_select` is effective; `requested_node_select` survives a
 /// temporary regional fallback. The current cap remains an available option
 /// even when no currently available node advertises that exact value. Node,
@@ -13,20 +13,18 @@ pub struct RuntimeConfigStatus {
     pub route_mode: RouteMode,
     pub node_select: NodeSelect,
     pub max_multiplier: Option<NodeMultiplier>,
-    pub mcp: bool,
     pub manual_node_count: usize,
     pub requested_node_select: NodeSelect,
     pub multiplier_options: Vec<NodeMultiplier>,
 }
 
 pub async fn runtime_config_status(state: &AppState) -> RuntimeConfigStatus {
-    let (route_mode, node_select, max_multiplier, mcp, manual_node_count) = {
+    let (route_mode, node_select, max_multiplier, manual_node_count) = {
         let config = state.config.read().await;
         (
             config.route_mode,
             config.node_select,
             config.max_multiplier,
-            config.mcp,
             config.nodes.len(),
         )
     };
@@ -42,7 +40,6 @@ pub async fn runtime_config_status(state: &AppState) -> RuntimeConfigStatus {
         route_mode,
         node_select,
         max_multiplier,
-        mcp,
         manual_node_count,
         requested_node_select,
         multiplier_options,

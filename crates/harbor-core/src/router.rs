@@ -16,8 +16,12 @@ use crate::handlers::version::upgrade;
 use crate::handlers::vps::deploy_vps;
 use crate::handlers::{
     access_ports::{delete_access_port, get_access_ports, save_access_port},
+    ai::{
+        clear_ai_session, delete_ai_key, get_ai_session, get_ai_status, install_ai_plugin,
+        resolve_ai_approval, save_ai_key, send_ai_message, stop_ai_turn, stream_ai_events,
+        uninstall_ai_plugin,
+    },
     clash::{proxy_clash_http, proxy_clash_traffic},
-    mcp::{handle_mcp, handle_mcp_get, set_mcp},
     nodes::{add_node, delete_node, get_nodes, import_nodes},
     proxy::{set_last_proxy, switch_proxy},
     rules::{add_rule, delete_rule, get_rules},
@@ -91,10 +95,21 @@ pub fn build_router(app_state: Arc<AppState>) -> Router {
                 .post(save_access_port)
                 .delete(delete_access_port),
         )
-        .route("/api/mcp", post(set_mcp))
         .route("/api/last-proxy", post(set_last_proxy))
         .route("/api/proxy/switch", post(switch_proxy))
-        .route("/mcp", get(handle_mcp_get).post(handle_mcp));
+        .route("/api/ai/status", get(get_ai_status))
+        .route("/api/ai/key", post(save_ai_key).delete(delete_ai_key))
+        .route(
+            "/api/ai/plugin",
+            post(install_ai_plugin).delete(uninstall_ai_plugin),
+        )
+        .route("/api/ai/plugin/install", post(install_ai_plugin))
+        .route("/api/ai/session", get(get_ai_session))
+        .route("/api/ai/messages", post(send_ai_message))
+        .route("/api/ai/approvals", post(resolve_ai_approval))
+        .route("/api/ai/stop", post(stop_ai_turn))
+        .route("/api/ai/clear", post(clear_ai_session))
+        .route("/api/ai/events", get(stream_ai_events));
 
     #[cfg(not(windows))]
     let router = router
@@ -148,8 +163,8 @@ async fn finish_mutations_after_disconnect(
     let request = Request::from_parts(parts, Body::from(body));
 
     // Dropping the JoinHandle detaches the task; it does not abort the accepted
-    // operation. The guard stays in that task so shutdown waits for both REST
-    // writes and MCP POST requests, including work outside config_update.
+    // operation. The guard stays in that task so shutdown waits for REST writes,
+    // including work outside config_update.
     match tokio::spawn(async move { guard.scope(next.run(request)).await }).await {
         Ok(response) => response,
         Err(error) => {

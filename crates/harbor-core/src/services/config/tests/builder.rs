@@ -107,7 +107,7 @@ fn subscription_bootstrap_survives_a_dead_default_without_overriding_custom_rule
         assert_eq!(
             rules[custom_start + 2],
             json!({
-                "domain":["blocked.example", "pinned.example", "sub.example"], "ip_cidr":["198.51.100.9/32", "2001:db8::1/128"],
+                "domain":["api.deepseek.com", "blocked.example", "pinned.example", "sub.example"], "ip_cidr":["198.51.100.9/32", "2001:db8::1/128"],
                 "action":"route", "outbound":"direct"
             })
         );
@@ -117,9 +117,61 @@ fn subscription_bootstrap_survives_a_dead_default_without_overriding_custom_rule
         assert_eq!(dns[custom_dns_start + 1]["action"], "reject");
         assert_eq!(
             dns[custom_dns_start + 2],
-            json!({"domain":["blocked.example", "pinned.example", "sub.example"], "action":"route", "server":"local"})
+            json!({"domain":["api.deepseek.com", "blocked.example", "pinned.example", "sub.example"], "action":"route", "server":"local"})
         );
         assert!(!built.to_string().contains("token=secret"));
+    }
+}
+
+#[test]
+fn ai_bootstrap_direct_rule_survives_global_mode_and_respects_custom_rule_override() {
+    for route_mode in [RouteMode::Rule, RouteMode::Global] {
+        let config = Config {
+            route_mode,
+            custom_rules: vec![
+                r#"{"domain":"api.deepseek.com","action":"route","outbound":"manual"}"#.into(),
+            ],
+            ..Default::default()
+        };
+        let (built, _, _) = build_sing_box_config(
+            &config,
+            vec!["manual".into()],
+            vec![json!({"type":"trojan", "tag":"manual", "server":"192.0.2.1", "server_port":443, "password":"fixture"})],
+            vec![],
+            vec![],
+        )
+        .unwrap();
+
+        let rules = built["route"]["rules"].as_array().unwrap();
+        let custom_idx = rules
+            .iter()
+            .position(|rule| rule["domain"] == "api.deepseek.com" && rule["outbound"] == "manual")
+            .expect("explicit custom rule for api.deepseek.com must be present");
+        let bootstrap_idx = rules
+            .iter()
+            .position(|rule| {
+                rule["domain"] == json!(["api.deepseek.com"]) && rule["outbound"] == "direct"
+            })
+            .expect("built-in bootstrap direct rule for api.deepseek.com must be present");
+        assert!(
+            custom_idx < bootstrap_idx,
+            "explicit user custom rule must precede built-in bootstrap fallback"
+        );
+
+        let dns_rules = built["dns"]["rules"].as_array().unwrap();
+        let custom_dns_idx = dns_rules
+            .iter()
+            .position(|rule| {
+                rule["domain"] == "api.deepseek.com" && rule["server"] == "custom-node-dns:manual"
+            })
+            .expect("explicit custom DNS rule must be present");
+        let bootstrap_dns_idx = dns_rules
+            .iter()
+            .position(|rule| {
+                rule["domain"] == json!(["api.deepseek.com"]) && rule["server"] == "local"
+            })
+            .expect("built-in bootstrap local DNS rule must be present");
+        assert!(custom_dns_idx < bootstrap_dns_idx);
     }
 }
 
@@ -131,7 +183,6 @@ fn build_sing_box_config_renames_duplicate_outbound_tags() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -193,7 +244,6 @@ fn build_sing_box_config_renames_tags_reserved_by_template() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -248,7 +298,6 @@ fn build_sing_box_config_errors_when_no_nodes_available() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -271,7 +320,6 @@ fn collect_manual_outbounds_handles_empty_nodes() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -296,7 +344,6 @@ fn collect_manual_outbounds_handles_all_invalid_nodes() {
         ],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -318,7 +365,6 @@ fn build_sing_box_config_preserves_node_order() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -359,7 +405,6 @@ fn build_sing_box_config_handles_no_custom_rules() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -384,8 +429,12 @@ fn build_sing_box_config_handles_no_custom_rules() {
     .unwrap();
 
     let rules = built["route"]["rules"].as_array().unwrap();
-    // Should have the default direct-split rules.
-    assert_eq!(rules.len(), 5);
+    // Should have the 5 default direct-split rules plus the built-in AI bootstrap direct rule.
+    assert_eq!(rules.len(), 6);
+    assert_eq!(
+        rules[5],
+        json!({"domain":["api.deepseek.com"], "action":"route", "outbound":"direct"})
+    );
 }
 
 #[test]
@@ -396,7 +445,6 @@ fn build_sing_box_config_splits_direct_route_rules() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -435,9 +483,13 @@ fn build_sing_box_config_splits_direct_route_rules() {
     assert!(rules[4].get("ip_is_private").is_none());
 
     let dns_rules = built["dns"]["rules"].as_array().unwrap();
-    assert_eq!(dns_rules.len(), 1);
+    assert_eq!(dns_rules.len(), 2);
     assert_eq!(dns_rules[0]["rule_set"], json!(["chinasite"]));
     assert_eq!(dns_rules[0]["server"], "local");
+    assert_eq!(
+        dns_rules[1],
+        json!({"domain":["api.deepseek.com"], "action":"route", "server":"local"})
+    );
 
     assert_eq!(built["dns"]["disable_cache"], false);
     assert_eq!(built["dns"]["reverse_mapping"], true);
@@ -479,7 +531,6 @@ fn build_sing_box_config_binds_clash_api_to_localhost() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -519,7 +570,6 @@ fn build_sing_box_config_ignores_all_invalid_custom_rules() {
             "".to_string(),
         ],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -544,8 +594,8 @@ fn build_sing_box_config_ignores_all_invalid_custom_rules() {
     .unwrap();
 
     let rules = built["route"]["rules"].as_array().unwrap();
-    // Should have only the default direct-split rules.
-    assert_eq!(rules.len(), 5);
+    // Should have only the default direct-split rules plus the built-in AI bootstrap direct rule.
+    assert_eq!(rules.len(), 6);
 }
 
 #[test]

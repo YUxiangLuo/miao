@@ -1,37 +1,9 @@
-use super::{
-    command_error, success, success_no_data, CommandErrorKind, CommandReply, CommandResult,
-};
-use crate::models::{
-    McpRequest, ScheduledRefresh, ScheduledRefreshRequest, ScheduledRefreshStatus,
-};
-use crate::services::config::{save_scheduled_refresh, save_stable_fields};
+use super::{command_error, success, CommandErrorKind, CommandReply, CommandResult};
+use crate::models::{ScheduledRefresh, ScheduledRefreshRequest, ScheduledRefreshStatus};
+use crate::services::config::save_scheduled_refresh;
 use crate::services::schedule;
 use crate::state::AppState;
 use std::sync::{atomic::Ordering, Arc};
-
-pub async fn set_mcp(state: Arc<AppState>, req: McpRequest) -> CommandResult {
-    super::ensure_initialized(&state)?;
-
-    let _config_update = state.config_update.lock().await;
-    let old_config = state.config.read().await.clone();
-    if old_config.mcp == req.enabled {
-        return Ok(success_no_data("MCP setting unchanged"));
-    }
-
-    let mut new_config = old_config.clone();
-    new_config.mcp = req.enabled;
-    save_stable_fields(&state, &new_config)
-        .await
-        .map_err(|e| command_error(CommandErrorKind::Internal, e))?;
-    *state.config.write().await = new_config;
-    state.data_revision.fetch_add(1, Ordering::Relaxed);
-
-    Ok(success_no_data(if req.enabled {
-        "MCP enabled"
-    } else {
-        "MCP disabled"
-    }))
-}
 
 /// 定时刷新状态投影：纯读，任何时刻都可调用（初始化中也可渲染面板）。
 pub async fn get_scheduled_refresh(state: Arc<AppState>) -> CommandReply<ScheduledRefreshStatus> {

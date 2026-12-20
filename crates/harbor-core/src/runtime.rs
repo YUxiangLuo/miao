@@ -293,6 +293,7 @@ pub(crate) async fn shutdown_runtime(state: &Arc<AppState>) {
     // transaction lock. Drain it before taking that lock or declaring shutdown
     // complete. Terminal lifecycle intent prevents rollback from restarting.
     state.lifecycle.wait_for_mutations().await;
+    state.ai.shutdown().await;
     let _config_update = state.config_update.lock().await;
     stop_sing_internal(state).await;
 }

@@ -37,7 +37,6 @@ import type {
   BatchNodeRequest,
   DeleteNodeRequest,
   DeleteRuleRequest,
-  McpRequest,
   SaveAccessPortRequest,
   SwitchProxyResult,
   BatchNodeResult,
@@ -628,16 +627,6 @@ export function useAppActions(data: AppData) {
     openConfirm('删除规则', `确定要删除此规则吗？\n${label}`, () => handleDeleteRule(rule))
   }
 
-  const handleToggleMcp = async (enabled: boolean) => {
-    try {
-      await data.apiCall('mcp', { method: 'POST', body: JSON.stringify({ enabled } satisfies McpRequest) }, 'toggleMcp')
-      await data.fetchStatus()
-      data.showToast(enabled ? 'MCP 端点已开启' : 'MCP 端点已关闭', 'success')
-    } catch (error) {
-      data.showToast(errorMessage(error), 'error')
-    }
-  }
-
   const handleSaveScheduledRefresh = async (request: ScheduledRefreshRequest) => {
     try {
       await data.apiCall('scheduled-refresh', {
@@ -698,7 +687,6 @@ export function useAppActions(data: AppData) {
     handleSetNodeDisabled,
     handleAddRule,
     handleOpenDeleteRuleConfirm,
-    handleToggleMcp,
     handleSaveScheduledRefresh,
   }
 }

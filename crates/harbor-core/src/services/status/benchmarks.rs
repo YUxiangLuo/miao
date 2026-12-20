@@ -19,7 +19,6 @@ async fn full_clone_status(state: &AppState) -> RuntimeConfigStatus {
         route_mode: config.route_mode,
         node_select: config.node_select,
         max_multiplier: config.max_multiplier,
-        mcp: config.mcp,
         manual_node_count: config.nodes.len(),
         requested_node_select,
         multiplier_options,

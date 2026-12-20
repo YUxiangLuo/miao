@@ -8,13 +8,14 @@ usage() {
   cat <<'EOF'
 Usage: ./dev.sh <command> [arguments]
 
-  build [native|amd64|arm64|windows-amd64|desktop|all] [--refresh-kernel] [--skip-frontend]
+  build [native|amd64|arm64|windows-amd64|desktop|ai|all] [--refresh-kernel] [--skip-frontend]
       Build the panel and release binary; default native. amd64/arm64 use musl,
-      desktop packages dist/harbor-windows-amd64-setup.exe on Windows. Missing or
-      stale kernel/rule assets are rebuilt automatically.
+      desktop packages dist/harbor-windows-amd64-setup.exe on Windows, and ai
+      compiles the optional native AoT harbor-ai companion binary + .zst bundle.
+      Missing or stale kernel/rule assets are rebuilt automatically.
   kernel [amd64|arm64|windows-amd64|all] [--kernel-only]
       Rebuild pinned kernels and rules; default host platform/architecture.
-  check [all|core|rust|frontend|scripts|windows|desktop] [--skip-frontend]
+  check [all|core|rust|frontend|ai|scripts|windows|desktop] [--skip-frontend]
       Lint, test and build checks; default all. Core needs no generated assets.
   test [--embedded] [cargo test arguments]
       Core tests, or core + CLI tests with prepared assets.
@@ -92,12 +93,19 @@ build() {
     case "$arg" in
       --refresh-kernel) refresh=1 ;;
       --skip-frontend) skip_frontend=1 ;;
-      native|amd64|arm64|windows-amd64|desktop|all)
+      native|amd64|arm64|windows-amd64|desktop|ai|all)
         (( specified == 0 )) || die "supply only one build target"
         target=$arg; specified=1 ;;
       *) die "unknown build argument: $arg" ;;
     esac
   done
+  if [[ "$target" == ai ]]; then
+    (( ! refresh && ! skip_frontend )) || die "build ai does not accept --refresh-kernel or --skip-frontend"
+    require bun
+    bun install --cwd ai-agent --frozen-lockfile
+    bun run --cwd ai-agent build --zst
+    return
+  fi
   require cargo bun
   if [[ "$target" == desktop ]]; then
     is_windows_host || die "desktop NSIS installer must be built on Windows"
@@ -196,6 +204,21 @@ frontend_check() {
   bun run --cwd frontend-rsbuild test
   bun run --cwd frontend-rsbuild build
 }
+ai_check() {
+  require bun
+  bun install --cwd ai-agent --frozen-lockfile
+  bun run --cwd ai-agent typecheck
+  bun test --cwd ai-agent
+  local ai_tmp ai_bin
+  ai_tmp=$(mktemp -d)
+  ai_bin="$ai_tmp/harbor-ai"
+  if is_windows_host; then ai_bin="$ai_bin.exe"; fi
+  bun run --cwd ai-agent build --outfile "$ai_bin"
+  if [[ -f "$ai_bin" ]]; then
+    "$ai_bin" --version >/dev/null
+  fi
+  rm -rf -- "$ai_tmp"
+}
 scripts_check() {
   if is_windows_host; then
     require bun
@@ -230,7 +253,7 @@ case "$command" in
     for arg in "$@"; do
       case "$arg" in
         --skip-frontend) skip_frontend=1 ;;
-        all|core|rust|frontend|scripts|windows|desktop)
+        all|core|rust|frontend|ai|scripts|windows|desktop)
           (( scope_set == 0 )) || die "supply only one check scope"
           scope=$arg; scope_set=1 ;;
         *) die "unknown check argument: $arg" ;;
@@ -242,6 +265,7 @@ case "$command" in
       core) core_check ;;
       rust) rust_check "$frontend_mode" ;;
       frontend) frontend_check ;;
+      ai) ai_check ;;
       scripts) scripts_check ;;
       windows)
         require cargo
@@ -267,6 +291,7 @@ case "$command" in
       all)
         scripts_check
         frontend_check
+        ai_check
         rust_check built ;;
       *) die "unknown check scope: $scope" ;;
     esac ;;
@@ -287,7 +312,8 @@ case "$command" in
   audit)
     no_args "$@"; require bun cargo-audit
     audit_status=0
-    bash scripts/lib/audit-frontend.sh || audit_status=1
+    bash scripts/lib/audit-frontend.sh frontend-rsbuild || audit_status=1
+    bash scripts/lib/audit-frontend.sh ai-agent || audit_status=1
     cargo audit || audit_status=1
     exit "$audit_status" ;;
   types)

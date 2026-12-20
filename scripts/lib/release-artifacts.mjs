@@ -1,17 +1,27 @@
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { customizationHash, readSource } from '../sing-box/source.mjs'
 
 const linuxTargets = { amd64: ['x86_64-unknown-linux-musl', 62], arm64: ['aarch64-unknown-linux-musl', 183] }
 const kernelArtifacts = { amd64: 'sing-box-amd64', arm64: 'sing-box-arm64', 'windows-amd64': 'sing-box-windows-amd64.exe' }
 const ruleFiles = ['geoip-cn.srs', 'geosite-geolocation-cn.srs']
 const windowsPeMachines = new Set([0x014c, 0x8664])
+const zstdMagic = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
 
 export const WINDOWS_INSTALLER_ASSET = 'harbor-windows-amd64-setup.exe'
 export const LINUX_ASSETS = Object.keys(linuxTargets).map(target => `harbor-linux-${target}`)
 export const RELEASE_ASSETS = [...LINUX_ASSETS, WINDOWS_INSTALLER_ASSET]
 export const RELEASE_UPLOAD_FILES = RELEASE_ASSETS.flatMap(name => [name, `${name}.sha256`])
+
+export const AI_COMPANION_ASSETS = [
+  'harbor-ai-linux-amd64-glibc.zst',
+  'harbor-ai-linux-amd64-musl.zst',
+  'harbor-ai-linux-arm64-glibc.zst',
+  'harbor-ai-linux-arm64-musl.zst',
+  'harbor-ai-windows-amd64.exe.zst',
+]
+export const AI_COMPANION_UPLOAD_FILES = AI_COMPANION_ASSETS.flatMap(name => [name, `${name}.sha256`])
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const checksumLine = (name, digest) => `${digest}  ${name}\n`
@@ -91,13 +101,34 @@ function validateWindowsInstaller(path) {
   return bytes
 }
 
+function validateZstdArchive(path) {
+  const bytes = readFileSync(path)
+  ensure(bytes.length >= 16 && bytes.subarray(0, 4).equals(zstdMagic), `Expected Zstd archive: ${path}`)
+  return bytes
+}
+
 function validateStagedAsset(directory, name, entry) {
   const assetPath = join(directory, name)
   const bytes = name === WINDOWS_INSTALLER_ASSET
     ? validateWindowsInstaller(assetPath)
-    : validateElfBinary(assetPath, name.replace('harbor-linux-', ''))
+    : AI_COMPANION_ASSETS.includes(name)
+      ? validateZstdArchive(assetPath)
+      : validateElfBinary(assetPath, name.replace('harbor-linux-', ''))
   ensure(bytes.length === entry?.bytes && sha256(bytes) === entry?.sha256, `Staged asset changed: ${name}`)
   ensure(readFileSync(join(directory, `${name}.sha256`), 'utf8') === checksumLine(name, entry.sha256), `Staged checksum changed: ${name}.sha256`)
+}
+
+export function stageAiCompanion(directory, name, sourcePath) {
+  ensure(AI_COMPANION_ASSETS.includes(name), `Unsupported AI companion asset: ${name}`)
+  const bytes = validateZstdArchive(sourcePath)
+  mkdirSync(directory, { recursive: true })
+  const destPath = join(directory, name)
+  if (resolve(sourcePath) !== resolve(destPath)) {
+    copyFileSync(sourcePath, destPath)
+  }
+  const digest = sha256(bytes)
+  writeFileSync(join(directory, `${name}.sha256`), checksumLine(name, digest))
+  return { bytes: bytes.length, sha256: digest }
 }
 
 function resolveWindowsInstallerPath(root, explicitPath) {
@@ -157,25 +188,49 @@ function verifyPartial(directory, platform, commit, tag) {
   return manifest
 }
 
-export function assembleRelease(directory, commit, tag) {
+export function assembleRelease(directory, commit, tag, options = {}) {
+  const requireAi = Boolean(options?.requireAi)
   const linux = verifyPartial(directory, 'linux', commit, tag)
   const windows = verifyPartial(directory, 'windows', commit, tag)
   ensure(JSON.stringify(linux.rules.sources) === JSON.stringify(windows.rules.sources),
     'Rule sources differ between Linux and Windows builds; rebuild with pinned refs')
-  writeJson(join(directory, 'release-manifest.json'), {
+
+  const presentCompanions = AI_COMPANION_ASSETS.filter(name => existsSync(join(directory, name)))
+  let companionFiles
+  if (requireAi || presentCompanions.length > 0) {
+    ensure(
+      presentCompanions.length === AI_COMPANION_ASSETS.length,
+      `Incomplete AI companion asset set (${presentCompanions.length}/${AI_COMPANION_ASSETS.length})`,
+    )
+    companionFiles = {}
+    for (const name of AI_COMPANION_ASSETS) {
+      const bytes = validateZstdArchive(join(directory, name))
+      const digest = sha256(bytes)
+      companionFiles[name] = { bytes: bytes.length, sha256: digest }
+      ensure(
+        readFileSync(join(directory, `${name}.sha256`), 'utf8') === checksumLine(name, digest),
+        `Staged checksum changed: ${name}.sha256`,
+      )
+    }
+  }
+
+  const manifest = {
     schema_version: 3,
     commit,
     tag,
     files: { ...linux.files, ...windows.files },
+    ...(companionFiles ? { companion_files: companionFiles } : {}),
     kernels: { ...linux.kernels, ...windows.kernels },
     rules: linux.rules,
-  })
+  }
+  writeJson(join(directory, 'release-manifest.json'), manifest)
   rmSync(join(directory, 'linux-manifest.json'))
   rmSync(join(directory, 'windows-manifest.json'))
-  verifyRelease(directory, commit, tag)
+  verifyRelease(directory, commit, tag, { requireAi })
 }
 
-export function verifyRelease(directory, commit, tag) {
+export function verifyRelease(directory, commit, tag, options = {}) {
+  const requireAi = Boolean(options?.requireAi)
   const manifest = json(join(directory, 'release-manifest.json'))
   ensure(manifest.schema_version === 3 && manifest.commit === commit && manifest.tag === tag,
     'Staged release does not match HEAD/version or format; rebuild it')
@@ -187,7 +242,29 @@ export function verifyRelease(directory, commit, tag) {
   for (const name of RELEASE_ASSETS) {
     validateStagedAsset(directory, name, manifest.files[name])
   }
+  if (requireAi || manifest.companion_files) {
+    ensure(
+      manifest.companion_files
+        && JSON.stringify(Object.keys(manifest.companion_files).sort()) === JSON.stringify([...AI_COMPANION_ASSETS].sort()),
+      'Incomplete AI companion manifest',
+    )
+    for (const name of AI_COMPANION_ASSETS) {
+      validateStagedAsset(directory, name, manifest.companion_files[name])
+    }
+  }
   return manifest
+}
+
+export function releaseUploadFiles(directory) {
+  if (!directory) return RELEASE_UPLOAD_FILES
+  const manifestPath = join(directory, 'release-manifest.json')
+  if (existsSync(manifestPath)) {
+    const manifest = json(manifestPath)
+    if (manifest.companion_files) {
+      return [...RELEASE_UPLOAD_FILES, ...AI_COMPANION_UPLOAD_FILES]
+    }
+  }
+  return RELEASE_UPLOAD_FILES
 }
 
 export function formatReleaseSummary(directory, releaseUrl = '') {
@@ -206,20 +283,30 @@ export function formatReleaseSummary(directory, releaseUrl = '') {
     const info = manifest.files[name]
     lines.push(`| \`${name}\` | ${mb(info.bytes)} | \`${info.sha256}\` |`)
   }
+  if (manifest.companion_files) {
+    lines.push('', '### Built-in AI Companion Engines (Optional On-Demand)', '', '| Asset | Size | SHA-256 |', '| --- | ---: | --- |')
+    for (const name of AI_COMPANION_ASSETS) {
+      const info = manifest.companion_files[name]
+      lines.push(`| \`${name}\` | ${mb(info.bytes)} | \`${info.sha256}\` |`)
+    }
+  }
   return `${lines.join('\n')}\n`
 }
 
 if (import.meta.main) {
   try {
-    const [command, ...args] = process.argv.slice(2)
+    const rawArgs = process.argv.slice(2)
+    const requireAi = rawArgs.includes('--require-ai')
+    const [command, ...args] = rawArgs.filter(arg => arg !== '--require-ai')
     switch (command) {
       case 'resources': validateResources('.', args[0]); break
       case 'rules': recordRules(...args); break
       case 'stage-linux': stageLinuxRelease('.', ...args); break
       case 'stage-windows': stageWindowsRelease('.', ...args); break
-      case 'assemble': assembleRelease(...args); break
-      case 'verify': verifyRelease(...args); break
-      case 'assets': console.log(RELEASE_UPLOAD_FILES.join('\n')); break
+      case 'stage-ai': stageAiCompanion(...args); break
+      case 'assemble': assembleRelease(args[0], args[1], args[2], { requireAi }); break
+      case 'verify': verifyRelease(args[0], args[1], args[2], { requireAi }); break
+      case 'assets': console.log(releaseUploadFiles(args[0]).join('\n')); break
       case 'summary': process.stdout.write(formatReleaseSummary(...args)); break
       case 'version': {
         if (args.length === 0) { console.log(version()); break }
@@ -229,6 +316,11 @@ if (import.meta.main) {
         const manifest = readFileSync('Cargo.toml', 'utf8').replace(/(\[workspace\.package\][\s\S]*?^version = ")[^"]+("$)/m, `$1${args[0]}$2`)
         ensure(Bun.TOML.parse(manifest).workspace.package.version === args[0], 'Workspace version update failed')
         writeFileSync('Cargo.toml', manifest)
+        if (existsSync('ai-agent/package.json')) {
+          const aiPkg = json('ai-agent/package.json')
+          aiPkg.version = args[0]
+          writeJson('ai-agent/package.json', aiPkg)
+        }
         break
       }
       default: throw new Error(`Unknown artifact command: ${command}`)

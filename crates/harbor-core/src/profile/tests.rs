@@ -16,6 +16,7 @@ fn environment() -> (tempfile::TempDir, Environment) {
             },
             runtime_root: base.join("runtime"),
             data_dir: base.join("data"),
+            unix_ai_plugin_dir: base.join("var-lib-harbor-ai"),
             cwd,
             windows: false,
             preferences: PreferenceStore::Working,
@@ -131,6 +132,14 @@ fn named_profiles_isolate_all_state_even_with_matching_stems() {
             a.runtime.max_multiplier_preference,
             b.runtime.max_multiplier_preference
         );
+        assert_eq!(a.runtime.ai_plugin_dir, b.runtime.ai_plugin_dir);
+        assert_ne!(a.runtime.ai_secret, b.runtime.ai_secret);
+        assert_ne!(a.runtime.ai_db, b.runtime.ai_db);
+        assert!(!a.runtime.ai_secret.starts_with(&env.runtime_root));
+        assert!(!a.runtime.ai_db.starts_with(&env.runtime_root));
+        assert!(!default.runtime.ai_plugin_dir.starts_with(&env.runtime_root));
+        assert!(!default.runtime.ai_secret.starts_with(&env.runtime_root));
+        assert!(!default.runtime.ai_db.starts_with(&env.runtime_root));
         assert_ne!(a.volatile, b.volatile);
     }
 }
@@ -217,9 +226,12 @@ async fn configuration_writes_preserve_the_symlink_and_update_its_resolved_targe
     state
         .initializing
         .store(false, std::sync::atomic::Ordering::Relaxed);
-    crate::services::commands::settings::set_mcp(
+    crate::services::commands::settings::set_scheduled_refresh(
         state,
-        crate::models::McpRequest { enabled: true },
+        crate::models::ScheduledRefreshRequest {
+            enabled: true,
+            times: vec!["04:00".to_string()],
+        },
     )
     .await
     .unwrap();
@@ -228,7 +240,7 @@ async fn configuration_writes_preserve_the_symlink_and_update_its_resolved_targe
         .file_type()
         .is_symlink());
     let saved: StableConfig = yaml_serde::from_slice(&std::fs::read(&target).unwrap()).unwrap();
-    assert!(saved.mcp);
+    assert!(saved.scheduled_refresh.enabled);
 }
 
 #[cfg(unix)]

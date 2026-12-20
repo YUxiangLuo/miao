@@ -193,6 +193,17 @@ jobs:
         run: |
           ./dev.sh build desktop --skip-frontend
           bun scripts/lib/release-artifacts.mjs stage-windows dist/windows "${{ needs.preflight.outputs.commit }}" "${{ needs.preflight.outputs.tag }}" dist/harbor-windows-amd64-setup.exe
+      - name: Compile and stage Windows AI companion (.exe.zst)
+        shell: bash
+        run: |
+          bun install --cwd ai-agent --frozen-lockfile
+          bun run --cwd ai-agent typecheck
+          bun test --cwd ai-agent
+          bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai.exe --zst --zst-out dist/ai-bin/harbor-ai-windows-amd64.exe.zst
+          ai_ver=$(./dist/ai-bin/harbor-ai.exe --version)
+          echo "Windows AI companion smoke test: $ai_ver"
+          [[ "$ai_ver" == *"harbor-ai ${{ needs.preflight.outputs.tag }}"* ]]
+          bun scripts/lib/release-artifacts.mjs stage-ai dist/windows harbor-ai-windows-amd64.exe.zst dist/ai-bin/harbor-ai-windows-amd64.exe.zst
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
@@ -200,9 +211,83 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build-ai-linux-amd64:
+    name: Build AI Companion Linux amd64 (glibc & musl AoT)
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+      - uses: oven-sh/setup-bun@v2
+      - name: Build & smoke-test Linux amd64 glibc AoT companion
+        run: |
+          bun install --cwd ai-agent --frozen-lockfile
+          bun run --cwd ai-agent typecheck
+          bun test --cwd ai-agent
+          bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai-glibc --zst --zst-out dist/ai-bin/harbor-ai-linux-amd64-glibc.zst
+          chmod +x dist/ai-bin/harbor-ai-glibc
+          ai_ver=$(./dist/ai-bin/harbor-ai-glibc --version)
+          echo "Linux amd64 glibc AI companion smoke test: $ai_ver"
+          [[ "$ai_ver" == *"harbor-ai ${{ needs.preflight.outputs.tag }}"* ]]
+          bun scripts/lib/release-artifacts.mjs stage-ai dist/ai-linux-amd64 harbor-ai-linux-amd64-glibc.zst dist/ai-bin/harbor-ai-linux-amd64-glibc.zst
+      - name: Build & smoke-test Linux amd64 musl AoT companion in Alpine
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work oven/bun:alpine sh -eu -c '
+            bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai-musl --zst --zst-out dist/ai-bin/harbor-ai-linux-amd64-musl.zst
+            chmod +x dist/ai-bin/harbor-ai-musl
+            ai_ver=$(./dist/ai-bin/harbor-ai-musl --version)
+            echo "Linux amd64 musl AI companion smoke test: $ai_ver"
+            case "$ai_ver" in *"harbor-ai ${{ needs.preflight.outputs.tag }}"*) ;; *) exit 1 ;; esac
+          '
+          bun scripts/lib/release-artifacts.mjs stage-ai dist/ai-linux-amd64 harbor-ai-linux-amd64-musl.zst dist/ai-bin/harbor-ai-linux-amd64-musl.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ai-linux-amd64
+          path: dist/ai-linux-amd64
+          if-no-files-found: error
+          retention-days: 1
+
+  build-ai-linux-arm64:
+    name: Build AI Companion Linux arm64 (glibc & musl AoT)
+    needs: preflight
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+      - uses: oven-sh/setup-bun@v2
+      - name: Build & smoke-test Linux arm64 glibc AoT companion
+        run: |
+          bun install --cwd ai-agent --frozen-lockfile
+          bun run --cwd ai-agent typecheck
+          bun test --cwd ai-agent
+          bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai-glibc --zst --zst-out dist/ai-bin/harbor-ai-linux-arm64-glibc.zst
+          chmod +x dist/ai-bin/harbor-ai-glibc
+          ai_ver=$(./dist/ai-bin/harbor-ai-glibc --version)
+          echo "Linux arm64 glibc AI companion smoke test: $ai_ver"
+          [[ "$ai_ver" == *"harbor-ai ${{ needs.preflight.outputs.tag }}"* ]]
+          bun scripts/lib/release-artifacts.mjs stage-ai dist/ai-linux-arm64 harbor-ai-linux-arm64-glibc.zst dist/ai-bin/harbor-ai-linux-arm64-glibc.zst
+      - name: Build & smoke-test Linux arm64 musl AoT companion in Alpine
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work oven/bun:alpine sh -eu -c '
+            bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai-musl --zst --zst-out dist/ai-bin/harbor-ai-linux-arm64-musl.zst
+            chmod +x dist/ai-bin/harbor-ai-musl
+            ai_ver=$(./dist/ai-bin/harbor-ai-musl --version)
+            echo "Linux arm64 musl AI companion smoke test: $ai_ver"
+            case "$ai_ver" in *"harbor-ai ${{ needs.preflight.outputs.tag }}"*) ;; *) exit 1 ;; esac
+          '
+          bun scripts/lib/release-artifacts.mjs stage-ai dist/ai-linux-arm64 harbor-ai-linux-arm64-musl.zst dist/ai-bin/harbor-ai-linux-arm64-musl.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ai-linux-arm64
+          path: dist/ai-linux-arm64
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Verify & Publish GitHub Release
-    needs: [preflight, verify-scripts, verify-rust, build-linux, build-windows]
+    needs: [preflight, verify-scripts, verify-rust, build-linux, build-windows, build-ai-linux-amd64, build-ai-linux-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -220,9 +305,18 @@ jobs:
         with:
           name: release-windows
           path: dist/${{ needs.preflight.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-ai-linux-amd64
+          path: dist/${{ needs.preflight.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-ai-linux-arm64
+          path: dist/${{ needs.preflight.outputs.tag }}
       - name: Assemble, verify and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUIRE_AI_COMPANIONS: 'true'
         run: |
           bash scripts/lib/ci-release.sh publish \
             "dist/${{ needs.preflight.outputs.tag }}" \

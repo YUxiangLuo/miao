@@ -18,11 +18,13 @@
 
 | 文件与用途 | 默认 Profile | 命名 Profile |
 | --- | --- | --- |
-| `config.yaml`：稳定配置（订阅、节点、规则、终端、独立端口、MCP、定时刷新、启动默认值） | 上述发现路径 | 指定路径 |
+| `config.yaml`：稳定配置（订阅、节点、规则、终端、独立端口、定时刷新、启动默认值） | 上述发现路径 | 指定路径 |
 | 派生运行材料（内核、active `config.json`、缓存、订阅快照） | `R` | `R/profiles/<id>` |
 | `volatile.yaml`：易变状态（策略、倍率、路由模式、禁用节点） | Linux/OpenWrt：`R`<br>Windows：`D` | Linux/OpenWrt：`R/profiles/<id>`<br>Windows：`P` |
 | `.last_proxy` / `.node_select` / `.max_multiplier`：显式选择偏好 | Windows：`D`<br>systemd Linux：启动 CWD（服务为 `/etc/harbor`）<br>OpenWrt / 非 systemd：`R` | Windows / systemd Linux：`P`<br>OpenWrt / 非 systemd：`R/profiles/<id>` |
 | `node-bindings.json`：稳定节点 tag 映射 | 配置同目录 | 文件名为 `config.yaml` 时同目录，否则 `P` |
+| `ai-secret.json`（`0600` DeepSeek API Key）与 `ai.sqlite`（AI 持久会话库） | Windows：`D`<br>Linux/OpenWrt：配置同目录 | `P` |
+| `harbor-ai[.exe]`：按需下载的伴生 AI 引擎目录 | Windows：`D/ai`<br>Linux/OpenWrt：`/var/lib/harbor/ai`（`runtime_dir` 覆盖时归入隔离目录） | 同默认 Profile |
 | `harbor.log`：体积封顶滚动日志（2 MiB + 单份 `.old`） | Windows：`D/harbor.log`<br>OpenWrt / 非 systemd：`R/harbor.log`<br>systemd Linux：输出终端（journald） | Windows：`D/harbor.log`<br>OpenWrt / 非 systemd：`R/profiles/<id>/harbor.log`<br>systemd Linux：输出终端 |
 
 - Linux/OpenWrt 的 `R` 默认在 tmpfs（进程重启保留、系统重启清空）；Windows 易变层与偏好持久落盘；`config.yaml` 与 `node-bindings.json` 始终持久保存。

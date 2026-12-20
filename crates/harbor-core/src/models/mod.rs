@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod api;
 pub mod config;
 pub mod multiplier;
@@ -10,10 +11,19 @@ pub use subscriptions::{
 };
 pub mod version;
 
+pub use ai::{
+    AiKeyStatus, AiPluginInstallStage, AiPluginState, AiPluginStatus, AiSessionState,
+    AiStatusResponse, ResolveAiApprovalRequest, SaveAiKeyRequest, SaveAiKeyResponse,
+    SendAiMessageRequest,
+};
+#[cfg(test)]
+pub use ai::{
+    AiChatMessage, AiMessageRole, AiPendingApproval, AiToolCallStatus, AiToolCallView,
+};
 pub use api::{
     AccessPortStatus, ApiResponse, AssignTerminalRequest, ConnectivityResult,
     DeleteAccessPortRequest, DeleteRuleRequest, DeleteTerminalRequest, MaxMultiplierRequest,
-    McpRequest, NodeSelectRequest, RouteModeRequest, RuleInfo, RuleRequest, RuntimePhase,
+    NodeSelectRequest, RouteModeRequest, RuleInfo, RuleRequest, RuntimePhase,
     RuntimeWarning, RuntimeWarningSeverity, SaveAccessPortRequest, ScheduledRefreshRequest,
     ScheduledRefreshStatus, SetNodeDisabledRequest, StatusData, SubBatchRequest, SubBatchResult,
     SubNodeInfo, SubNodesInfo, SubRequest, SubStatus, SubscriptionState, TerminalAssignMode,
@@ -112,7 +122,6 @@ mod typescript_contract {
         push_decl::<SubBatchResult>(&mut output, &config);
         push_decl::<RuleRequest>(&mut output, &config);
         push_decl::<DeleteRuleRequest>(&mut output, &config);
-        push_decl::<McpRequest>(&mut output, &config);
         push_decl::<ScheduledRefreshRequest>(&mut output, &config);
         push_decl::<ScheduledRefreshStatus>(&mut output, &config);
         push_decl::<RouteModeRequest>(&mut output, &config);
@@ -136,6 +145,21 @@ mod typescript_contract {
         push_decl::<AccessPortStatus>(&mut output, &config);
         push_decl::<SaveAccessPortRequest>(&mut output, &config);
         push_decl::<DeleteAccessPortRequest>(&mut output, &config);
+        push_decl::<AiPluginState>(&mut output, &config);
+        push_decl::<AiPluginInstallStage>(&mut output, &config);
+        push_decl::<AiPluginStatus>(&mut output, &config);
+        push_decl::<AiKeyStatus>(&mut output, &config);
+        push_decl::<AiStatusResponse>(&mut output, &config);
+        push_decl::<SaveAiKeyRequest>(&mut output, &config);
+        push_decl::<SaveAiKeyResponse>(&mut output, &config);
+        push_decl::<AiToolCallStatus>(&mut output, &config);
+        push_decl::<AiToolCallView>(&mut output, &config);
+        push_decl::<AiPendingApproval>(&mut output, &config);
+        push_decl::<AiMessageRole>(&mut output, &config);
+        push_decl::<AiChatMessage>(&mut output, &config);
+        push_decl::<AiSessionState>(&mut output, &config);
+        push_decl::<SendAiMessageRequest>(&mut output, &config);
+        push_decl::<ResolveAiApprovalRequest>(&mut output, &config);
 
         while output.ends_with("\n\n") {
             output.pop();

@@ -1,6 +1,6 @@
 #[cfg(feature = "embedded-assets")]
 use axum::http::header::CONTENT_TYPE;
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::StatusCode;
 use serde_json::json;
 use tower::ServiceExt;
 
@@ -21,7 +21,6 @@ async fn router_serves_index_page() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -45,7 +44,6 @@ async fn router_serves_favicon_with_svg_content_type() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -108,7 +106,6 @@ async fn router_returns_status_payload() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -148,7 +145,6 @@ async fn router_returns_version_capability_flags() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -181,7 +177,6 @@ async fn router_returns_node_list_payload() {
             ],
             custom_rules: vec![],
             route_mode: Default::default(),
-            mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),
@@ -211,7 +206,6 @@ async fn router_returns_subscription_list_payload() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -260,7 +254,6 @@ async fn router_rejects_duplicate_subscription_with_bad_request() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -291,7 +284,6 @@ async fn router_returns_not_found_when_deleting_missing_subscription() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -324,7 +316,6 @@ async fn router_rejects_duplicate_node_with_bad_request() {
             ],
             custom_rules: vec![],
             route_mode: Default::default(),
-            mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),
@@ -399,7 +390,6 @@ async fn router_returns_not_found_when_deleting_missing_node() {
             ],
             custom_rules: vec![],
             route_mode: Default::default(),
-            mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),
@@ -430,7 +420,6 @@ async fn router_rejects_invalid_rule_field_with_bad_request() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -464,7 +453,6 @@ async fn router_returns_not_found_when_deleting_missing_rule() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -497,7 +485,6 @@ async fn router_rejects_rule_delete_when_entry_moved() {
             r#"{"process_name":"curl","action":"route","outbound":"direct"}"#.to_string(),
         ],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -531,7 +518,6 @@ async fn router_returns_rule_list_payload() {
             r#"{"rule_set":["custom"],"action":"route","outbound":"proxy"}"#.to_string(),
         ],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -590,7 +576,6 @@ async fn router_rejects_vps_deploy_with_invalid_ip() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -621,7 +606,6 @@ async fn router_rejects_vps_deploy_with_empty_password() {
         nodes: vec![],
         custom_rules: vec![],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -655,7 +639,6 @@ async fn router_vps_deploy_returns_existing_node_without_ssh() {
             ],
             custom_rules: vec![],
             route_mode: Default::default(),
-            mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),
@@ -877,134 +860,19 @@ async fn router_rejects_node_select_during_initialization() {
 }
 
 #[tokio::test]
-async fn mcp_endpoint_is_not_found_when_disabled() {
+async fn removed_mcp_endpoints_return_not_found() {
     let app = test_app(Config::default()).await;
 
-    let response = app
-        .oneshot(json_request(
+    for request in [
+        empty_request("GET", "/mcp"),
+        json_request(
             "POST",
             "/mcp",
             json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
-        ))
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn mcp_endpoint_serves_jsonrpc_when_enabled() {
-    let app = test_app(Config {
-        mcp: true,
-        node_select: Default::default(),
-        max_multiplier: None,
-        disabled_nodes: Default::default(),
-        ..Default::default()
-    })
-    .await;
-
-    let response = app
-        .oneshot(json_request(
-            "POST",
-            "/mcp",
-            json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-11-25",
-                    "capabilities": {},
-                    "clientInfo": { "name": "router-test", "version": "1.0" }
-                }
-            }),
-        ))
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers().get("MCP-Protocol-Version").unwrap(),
-        "2025-11-25"
-    );
-    let json = response_json(response).await;
-    assert_eq!(json["result"]["protocolVersion"], "2025-11-25");
-}
-
-#[tokio::test]
-async fn mcp_endpoint_accepts_initialized_notification() {
-    let app = test_app(Config {
-        mcp: true,
-        ..Default::default()
-    })
-    .await;
-    let mut request = json_request(
-        "POST",
-        "/mcp",
-        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-    );
-    request.headers_mut().insert(
-        "mcp-protocol-version",
-        HeaderValue::from_static("2025-11-25"),
-    );
-
-    let response = app.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::ACCEPTED);
-}
-
-#[tokio::test]
-async fn mcp_endpoint_rejects_unsupported_protocol_header() {
-    let app = test_app(Config {
-        mcp: true,
-        ..Default::default()
-    })
-    .await;
-    let mut request = json_request(
-        "POST",
-        "/mcp",
-        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
-    );
-    request.headers_mut().insert(
-        "mcp-protocol-version",
-        HeaderValue::from_static("2026-07-28"),
-    );
-
-    let response = app.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let json = response_json(response).await;
-    assert!(json["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("Unsupported"));
-}
-
-#[tokio::test]
-async fn mcp_endpoint_requires_negotiated_protocol_after_initialize() {
-    let app = test_app(Config {
-        mcp: true,
-        ..Default::default()
-    })
-    .await;
-
-    let response = app
-        .oneshot(json_request(
-            "POST",
-            "/mcp",
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn mcp_get_returns_method_not_allowed_when_enabled() {
-    let app = test_app(Config {
-        mcp: true,
-        ..Default::default()
-    })
-    .await;
-
-    let response = app.oneshot(empty_request("GET", "/mcp")).await.unwrap();
-    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(response.headers().get("Allow").unwrap(), "POST");
+        ),
+        json_request("POST", "/api/mcp", json!({ "enabled": true })),
+    ] {
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
 }

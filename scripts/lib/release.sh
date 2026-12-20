@@ -11,10 +11,14 @@ set_version() (
   require bun cargo
   local version=${1#v}
   [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "expected version vX.Y.Z"
-  local backup result=0
+  local backup result=0 has_ai_pkg=0
   backup=$(mktemp -d)
   cp Cargo.toml Cargo.lock "$backup/"
-  trap 'result=$?; if (( result != 0 )); then cp "$backup/Cargo.toml" "$backup/Cargo.lock" .; fi; rm -rf -- "$backup"; exit "$result"' EXIT
+  if [[ -f ai-agent/package.json ]]; then
+    has_ai_pkg=1
+    cp ai-agent/package.json "$backup/ai-package.json"
+  fi
+  trap 'result=$?; if (( result != 0 )); then cp "$backup/Cargo.toml" "$backup/Cargo.lock" .; if (( has_ai_pkg )); then cp "$backup/ai-package.json" ai-agent/package.json; fi; fi; rm -rf -- "$backup"; exit "$result"' EXIT
   bun scripts/lib/release-artifacts.mjs version "$version"
   # Resolve only the workspace version change, retaining existing dependency pins.
   cargo check -p harbor-core --offline --no-default-features

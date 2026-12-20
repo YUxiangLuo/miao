@@ -5,10 +5,15 @@ import { join } from 'node:path'
 import { packKernel, writePackedKernel } from '../lib/pack-kernel.mjs'
 import { customizationHash, readSource } from '../sing-box/source.mjs'
 import {
+  AI_COMPANION_ASSETS,
+  AI_COMPANION_UPLOAD_FILES,
   assembleRelease,
   formatReleaseSummary,
   recordRules,
   RELEASE_ASSETS,
+  RELEASE_UPLOAD_FILES,
+  releaseUploadFiles,
+  stageAiCompanion,
   stageLinuxRelease,
   stageWindowsRelease,
   validateResources,
@@ -179,4 +184,42 @@ test('resource reuse rejects stale rule contents and unpinned source refs', () =
   expect(() => recordRules(join(root, 'embedded'), 'rule-set', 'release')).toThrow('pinned commits')
   writeFileSync(join(root, 'embedded/geoip-cn.srs'), '')
   expect(() => validateResources(root, 'amd64')).toThrow('Rule checksum mismatch')
+})
+
+test('stages, verifies and summarizes all 5 Zstd AI companion bundles when present or required', () => {
+  const { root, stage } = fixture()
+  stageLinuxRelease(root, stage, commit, 'v1.2.3')
+  stageWindowsRelease(root, stage, commit, 'v1.2.3')
+
+  // Rejects when requireAi is true and companion files are missing or partial
+  expect(() => assembleRelease(stage, commit, 'v1.2.3', { requireAi: true })).toThrow('Incomplete AI companion')
+
+  const zstdStub = Buffer.alloc(64)
+  zstdStub.set([0x28, 0xb5, 0x2f, 0xfd], 0)
+  const rawZst = join(root, 'sample-companion.zst')
+  writeFileSync(rawZst, zstdStub)
+
+  // Rejects partial companion staging even without requireAi
+  stageAiCompanion(stage, AI_COMPANION_ASSETS[0], rawZst)
+  expect(() => assembleRelease(stage, commit, 'v1.2.3')).toThrow('Incomplete AI companion')
+
+  // Complete all 5 companion assets
+  for (const name of AI_COMPANION_ASSETS) {
+    stageAiCompanion(stage, name, rawZst)
+  }
+
+  assembleRelease(stage, commit, 'v1.2.3', { requireAi: true })
+  const manifest = verifyRelease(stage, commit, 'v1.2.3', { requireAi: true })
+  expect(Object.keys(manifest.companion_files).sort()).toEqual([...AI_COMPANION_ASSETS].sort())
+  expect(releaseUploadFiles(stage)).toEqual([...RELEASE_UPLOAD_FILES, ...AI_COMPANION_UPLOAD_FILES])
+
+  const summary = formatReleaseSummary(stage)
+  expect(summary).toContain('### Built-in AI Companion Engines')
+  for (const name of AI_COMPANION_ASSETS) {
+    expect(summary).toContain(name)
+  }
+
+  // Corrupting a companion archive or non-Zstd magic fails verification
+  writeFileSync(join(stage, 'harbor-ai-windows-amd64.exe.zst'), 'not-zstd-payload-123456')
+  expect(() => verifyRelease(stage, commit, 'v1.2.3', { requireAi: true })).toThrow('Expected Zstd archive')
 })

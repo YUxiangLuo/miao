@@ -34,6 +34,7 @@ struct Environment {
     default_config: ConfigPathResolution,
     runtime_root: PathBuf,
     data_dir: PathBuf,
+    unix_ai_plugin_dir: PathBuf,
     cwd: PathBuf,
     windows: bool,
     preferences: PreferenceStore,
@@ -45,6 +46,7 @@ impl Environment {
             default_config: paths::resolve_default_config_path(),
             runtime_root: crate::services::singbox::get_sing_box_home(),
             data_dir: paths::platform_data_dir(),
+            unix_ai_plugin_dir: PathBuf::from(paths::UNIX_AI_PLUGIN_DIR),
             cwd: std::env::current_dir()?,
             windows: cfg!(windows),
             preferences: platform::preference_store(),
@@ -165,6 +167,49 @@ fn select_preference_dir(
     }
 }
 
+fn select_ai_paths(
+    has_runtime_override: bool,
+    kind: ProfileKind,
+    config_path: &Path,
+    runtime_dir: &Path,
+    persistent_dir: &Path,
+    env: &Environment,
+) -> (PathBuf, PathBuf, PathBuf) {
+    if has_runtime_override || kind == ProfileKind::Temporary {
+        return (
+            runtime_dir.join("ai"),
+            runtime_dir.join("ai-secret.json"),
+            runtime_dir.join("ai.sqlite"),
+        );
+    }
+    let ai_plugin_dir = if env.windows {
+        env.data_dir.join("ai")
+    } else {
+        env.unix_ai_plugin_dir.clone()
+    };
+    match kind {
+        ProfileKind::Named => (
+            ai_plugin_dir,
+            persistent_dir.join("ai-secret.json"),
+            persistent_dir.join("ai.sqlite"),
+        ),
+        ProfileKind::Default => {
+            if env.windows {
+                (
+                    ai_plugin_dir,
+                    env.data_dir.join("ai-secret.json"),
+                    env.data_dir.join("ai.sqlite"),
+                )
+            } else {
+                let secret = config_path.with_file_name("ai-secret.json");
+                let db = ai_plugin_dir.join("ai.sqlite");
+                (ai_plugin_dir, secret, db)
+            }
+        }
+        ProfileKind::Temporary => unreachable!("temporary profiles handled above"),
+    }
+}
+
 fn ensure_temporary_containment(
     owner: &tempfile::TempDir,
     config_path: &Path,
@@ -180,6 +225,9 @@ fn ensure_temporary_containment(
         runtime.last_proxy.as_path(),
         runtime.node_select_preference.as_path(),
         runtime.max_multiplier_preference.as_path(),
+        runtime.ai_plugin_dir.as_path(),
+        runtime.ai_secret.as_path(),
+        runtime.ai_db.as_path(),
         volatile,
     ];
     let escaped = required_paths.iter().any(|path| !path.starts_with(&root))
@@ -242,11 +290,21 @@ impl ResolvedProfile {
             }
             None => None,
         };
-        let runtime = RuntimePaths::new(runtime_dir, &config_path).with_preferences(
-            preference_dir.join(".last_proxy"),
-            preference_dir.join(".node_select"),
-            preference_dir.join(".max_multiplier"),
+        let (ai_plugin_dir, ai_secret, ai_db) = select_ai_paths(
+            overridden,
+            kind,
+            &config_path,
+            &runtime_dir,
+            &persistent,
+            env,
         );
+        let runtime = RuntimePaths::new(runtime_dir, &config_path)
+            .with_preferences(
+                preference_dir.join(".last_proxy"),
+                preference_dir.join(".node_select"),
+                preference_dir.join(".max_multiplier"),
+            )
+            .with_ai_paths(ai_plugin_dir, ai_secret, ai_db);
         if let Some(owner) = &temporary {
             ensure_temporary_containment(owner, &config_path, &runtime, &volatile, log.as_deref())?;
         }

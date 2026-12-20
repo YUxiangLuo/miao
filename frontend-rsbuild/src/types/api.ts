@@ -74,11 +74,7 @@ multiplier_options: Array<string>, pid?: number, uptime_secs?: number, warning?:
  * Structured diagnostics for new clients. `warning` remains above as a
  * compatibility projection for existing panel/API consumers.
  */
-warnings: Array<RuntimeWarning>, vps_supported: boolean, platform: string,
-/**
- * MCP 端点（POST /mcp）开关状态
- */
-mcp: boolean, };
+warnings: Array<RuntimeWarning>, vps_supported: boolean, platform: string, };
 
 export type ConnectivityResult = { name: string, url: string, latency_ms: number | null,
 /**
@@ -138,8 +134,6 @@ export type SubBatchResult = { added: number, skipped: number, };
 export type RuleRequest = { field: string, value: string, target: string, };
 
 export type DeleteRuleRequest = { index: number, raw: string, };
-
-export type McpRequest = { enabled: boolean, };
 
 export type ScheduledRefreshRequest = { enabled: boolean, times: Array<string>, };
 
@@ -202,3 +196,33 @@ export type AccessPortStatus = { id: string, name: string, port: number, outboun
 export type SaveAccessPortRequest = { id?: string, name: string, port: number, outbound: string, username?: string, password?: string, };
 
 export type DeleteAccessPortRequest = { id: string, };
+
+export type AiPluginState = "not_installed" | "installing" | "installed" | "outdated" | "unsupported_platform" | "error";
+
+export type AiPluginInstallStage = "idle" | "checking_space" | "resolving_release" | "downloading" | "decompressing" | "verifying" | "ready" | "failed";
+
+export type AiPluginStatus = { state: AiPluginState, asset_name?: string, binary_path: string, expected_version: string, installed_version?: string, binary_size_bytes?: number, free_disk_bytes?: number, min_free_disk_bytes: number, disk_space_ok: boolean, install_stage: AiPluginInstallStage, downloaded_bytes: number, total_bytes?: number, error_code?: string, error?: string, };
+
+export type AiKeyStatus = { configured: boolean, masked_key?: string, };
+
+export type AiStatusResponse = { key: AiKeyStatus, plugin: AiPluginStatus, process_running: boolean, active_turn: boolean, };
+
+export type SaveAiKeyRequest = { api_key: string, verify: boolean, };
+
+export type SaveAiKeyResponse = { configured: boolean, masked_key: string, verified: boolean, };
+
+export type AiToolCallStatus = "running" | "completed" | "failed" | "parked" | "rejected";
+
+export type AiToolCallView = { id: string, name: string, label: string, arguments: Record<string, unknown>, status: AiToolCallStatus, result_summary?: string, is_mutating: boolean, requires_approval: boolean, };
+
+export type AiPendingApproval = { approval_id: string, tool_call_id: string, tool_name: string, title: string, impact: string, arguments: Record<string, unknown>, created_at_ms: number, };
+
+export type AiMessageRole = "user" | "assistant";
+
+export type AiChatMessage = { id: string, role: AiMessageRole, content: string, reasoning?: string, thinking_enabled: boolean, tool_calls: Array<AiToolCallView>, error?: string, created_at_ms: number, };
+
+export type AiSessionState = { session_id: string, running: boolean, messages: Array<AiChatMessage>, pending_approval?: AiPendingApproval, };
+
+export type SendAiMessageRequest = { prompt: string, thinking: boolean, };
+
+export type ResolveAiApprovalRequest = { approval_id: string, approved: boolean, };

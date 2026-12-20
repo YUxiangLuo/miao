@@ -20,7 +20,6 @@ pub use embedded::extract_sing_box_to;
 
 pub const CLASH_API_HOST: &str = "127.0.0.1:6262";
 pub const CLASH_API_BASE: &str = "http://127.0.0.1:6262";
-pub const CLASH_TRAFFIC_WS: &str = "ws://127.0.0.1:6262/traffic";
 pub const CLASH_CONNECTIONS_WS: &str = "ws://127.0.0.1:6262/connections?interval=1000";
 
 pub fn clash_api_url(path: &str) -> String {
@@ -430,7 +429,7 @@ fn restrict_to_owner(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-fn set_executable(path: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn set_executable(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -600,7 +599,7 @@ fn create_kill_on_close_job() -> Option<windows_sys::Win32::Foundation::HANDLE> 
 }
 
 #[cfg(windows)]
-fn assign_child_to_kernel_job(child: &tokio::process::Child) {
+pub(crate) fn assign_child_to_kernel_job(child: &tokio::process::Child) {
     use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
 

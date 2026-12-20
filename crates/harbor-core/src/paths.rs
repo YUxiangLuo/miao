@@ -19,6 +19,9 @@ pub struct RuntimePaths {
     pub last_proxy: PathBuf,
     pub node_select_preference: PathBuf,
     pub max_multiplier_preference: PathBuf,
+    pub ai_plugin_dir: PathBuf,
+    pub ai_secret: PathBuf,
+    pub ai_db: PathBuf,
 }
 
 impl RuntimePaths {
@@ -40,6 +43,9 @@ impl RuntimePaths {
             last_proxy: runtime_dir.join(".last_proxy"),
             node_select_preference: runtime_dir.join(".node_select"),
             max_multiplier_preference: runtime_dir.join(".max_multiplier"),
+            ai_plugin_dir: runtime_dir.join("ai"),
+            ai_secret: runtime_dir.join("ai-secret.json"),
+            ai_db: runtime_dir.join("ai.sqlite"),
             runtime_dir,
         }
     }
@@ -53,6 +59,18 @@ impl RuntimePaths {
         self.last_proxy = last_proxy;
         self.node_select_preference = node_select;
         self.max_multiplier_preference = max_multiplier;
+        self
+    }
+
+    pub fn with_ai_paths(
+        mut self,
+        ai_plugin_dir: PathBuf,
+        ai_secret: PathBuf,
+        ai_db: PathBuf,
+    ) -> Self {
+        self.ai_plugin_dir = ai_plugin_dir;
+        self.ai_secret = ai_secret;
+        self.ai_db = ai_db;
         self
     }
 }
@@ -171,6 +189,8 @@ pub fn platform_default_config_path() -> PathBuf {
         PathBuf::from(ETC_CONFIG_PATH)
     }
 }
+
+pub const UNIX_AI_PLUGIN_DIR: &str = "/var/lib/harbor/ai";
 
 pub fn default_log_path() -> PathBuf {
     platform_data_dir().join("harbor.log")

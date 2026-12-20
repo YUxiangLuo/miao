@@ -1,0 +1,20 @@
+{
+  "name": "harbor-ai",
+  "version": "0.57.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "latest",
+    "@earendil-works/pi-ai": "latest",
+    "@earendil-works/pi-durable": "latest"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "7.0.2"
+  }
+}

@@ -1321,6 +1321,7 @@ async fn run_delayed_upgrade_handoff(
     let _quiescence = quiescence;
     let _lifecycle_guard = lifecycle_guard;
     sleep(HANDOFF_RESPONSE_FLUSH_DELAY).await;
+    state.ai.shutdown().await;
 
     // 内嵌文件的刷新由新进程启动时的 extract_sing_box 无条件重释放保证,此处无需清理
     let args: Vec<String> = std::env::args().collect();

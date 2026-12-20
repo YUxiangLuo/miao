@@ -758,13 +758,18 @@ fn apply_route_mode(
     );
 }
 
+pub(crate) const AI_BOOTSTRAP_DOMAIN: &str = "api.deepseek.com";
+
 /// A locally valid node can start TUN while its remote server is unreachable.
-/// Subscription DNS and connections must not depend on that default proxy to
-/// obtain replacement nodes. Explicit user rules still take precedence.
+/// Subscription DNS/connections and the built-in AI assistant's DeepSeek API
+/// endpoint must not depend on a dead default proxy to recover usable nodes.
+/// Explicit user custom rules still take precedence because this rule is
+/// appended after `custom_rules` and right before `final: proxy`.
 fn subscription_bootstrap_rules(
     subscriptions: &[String],
 ) -> (Option<serde_json::Value>, Option<serde_json::Value>) {
     let mut domains = BTreeSet::new();
+    domains.insert(AI_BOOTSTRAP_DOMAIN.to_owned());
     let mut addresses = BTreeSet::new();
     for subscription in subscriptions {
         let Ok(url) = url::Url::parse(subscription) else {

@@ -22,6 +22,7 @@ regex = "1"
 url = "2.5"
 sha2 = "0.10"
 hex = "0.4"
+getrandom = "0.2"
 semver = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -37,10 +38,12 @@ jsonschema = { version = "0.56.0", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", features = ["signal", "user"] }
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_JobObjects",
     "Win32_System_Threading",

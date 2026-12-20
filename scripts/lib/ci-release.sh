@@ -108,14 +108,20 @@ cmd_publish() {
 
   [[ "$draft" == true || "$draft" == false ]] || die "invalid draft flag: $draft"
 
-  bun scripts/lib/release-artifacts.mjs assemble "$stage" "$commit" "$tag"
-  bun scripts/lib/release-artifacts.mjs verify "$stage" "$commit" "$tag"
+  local ai_args=() asset_args=()
+  if [[ "${REQUIRE_AI_COMPANIONS:-false}" == true ]]; then
+    ai_args=(--require-ai)
+    asset_args=("$stage")
+  fi
+
+  bun scripts/lib/release-artifacts.mjs assemble "${ai_args[@]}" "$stage" "$commit" "$tag"
+  bun scripts/lib/release-artifacts.mjs verify "${ai_args[@]}" "$stage" "$commit" "$tag"
 
   while IFS= read -r asset_name; do
     [[ -n "$asset_name" ]] || continue
     canonical_names+=("$asset_name")
     assets+=("$stage/$asset_name")
-  done < <(bun scripts/lib/release-artifacts.mjs assets)
+  done < <(bun scripts/lib/release-artifacts.mjs assets "${asset_args[@]}")
   (( ${#assets[@]} > 0 )) || die "no canonical release assets returned"
 
   if command -v sha256sum >/dev/null 2>&1; then

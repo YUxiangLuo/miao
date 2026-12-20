@@ -1,7 +1,7 @@
+pub mod ai;
 pub mod commands;
 pub mod config;
 pub mod dhcp;
-pub mod mcp;
 pub mod node_parser;
 #[cfg(not(windows))]
 pub mod openwrt;

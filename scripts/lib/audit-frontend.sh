@@ -3,11 +3,12 @@ set -euo pipefail
 
 # Retry only temporary registry responses. Vulnerabilities and unknown failures
 # remain fatal, and an unavailable registry must never count as a clean audit.
+target_dir=${1:-frontend-rsbuild}
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 for attempt in 1 2 3; do
   status=0
-  bun audit --cwd frontend-rsbuild >"$log" 2>&1 || status=$?
+  bun audit --cwd "$target_dir" >"$log" 2>&1 || status=$?
   cat "$log"
   if (( status == 0 )); then
     exit 0

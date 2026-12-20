@@ -55,7 +55,6 @@ pub async fn get_status(state: Arc<AppState>) -> CommandReply<StatusData> {
             warnings,
             vps_supported: crate::platform::vps_supported(),
             platform: if cfg!(windows) { "windows" } else { "linux" },
-            mcp: config.mcp,
         },
     )
 }

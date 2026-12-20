@@ -1,6 +1,6 @@
 pub mod access_ports;
+pub mod ai;
 pub mod clash;
-pub mod mcp;
 pub mod nodes;
 pub mod proxy;
 pub mod rules;

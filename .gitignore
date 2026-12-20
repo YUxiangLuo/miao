@@ -21,6 +21,7 @@ out/
 *.tgz
 /harbor-windows-amd64*
 /harbor-linux-*
+/harbor-ai*
 /harbor-cli*
 
 # Test, build and runtime caches

@@ -20,6 +20,7 @@ import {
   SearchIcon,
   ServerIcon,
   SettingsIcon,
+  SparklesIcon,
   SquareIcon,
   ZapIcon,
   type IconProps,
@@ -185,11 +186,37 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         id: 'nav:settings',
         group: '页面导航',
         label: '前往 系统设置',
-        keywords: 'settings 系统设置 设置 mcp 更新 版本 动效 定时刷新',
+        keywords: 'settings 系统设置 设置 ai deepseek 助手 引擎 更新 版本 动效 定时刷新',
         icon: SettingsIcon,
         badge: app.activeNav() === 'settings' ? '当前' : undefined,
         run: () => app.setActiveNav('settings'),
       },
+      ...(app.ai
+        ? [
+            {
+              id: 'act:ai-toggle',
+              group: '快捷操作',
+              label: app.ai.drawerOpen() ? '收起 AI 助手' : '打开 AI 助手',
+              keywords: 'ai assistant copilot deepseek 助手 对话 排障 侧栏',
+              icon: SparklesIcon,
+              badge: '⌘J',
+              run: () => app.ai.toggleDrawer(),
+            },
+            {
+              id: 'act:ai-diagnose',
+              group: '快捷操作',
+              label: 'AI 全面体检当前代理与分流',
+              keywords: 'ai diagnose 体检 排查 诊断 测速 deepseek 网络',
+              icon: SparklesIcon,
+              badge: 'AI',
+              run: () => {
+                void app.ai.triggerPrompt(
+                  '请帮我全面体检当前代理服务状态、默认出口节点延迟和分流隔离健康度，并给出优化建议。',
+                )
+              },
+            },
+          ]
+        : []),
       ...(typeof app.handleOpenSetRouteModeConfirm === 'function'
         && !app.pendingActions?.().has('routeMode')
         ? [{

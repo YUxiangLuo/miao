@@ -176,6 +176,10 @@ impl Default for ProxyTrafficHub {
 }
 
 impl ProxyTrafficHub {
+    pub fn snapshot(&self) -> ProxyTrafficSnapshot {
+        *self.tx.borrow()
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<ProxyTrafficSnapshot> {
         self.tx.subscribe()
     }

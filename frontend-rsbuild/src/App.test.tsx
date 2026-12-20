@@ -181,6 +181,25 @@ describe('Harbor Console integration', () => {
       if (url === '/api/version') {
         return jsonResponse({ success: true, data: { current: '0.51.3', latest: null, has_update: false } })
       }
+      if (url === '/api/ai/status') {
+        return jsonResponse({
+          success: true,
+          data: {
+            key: { configured: false },
+            plugin: {
+              state: 'not_installed',
+              binary_path: '/var/lib/harbor/ai/harbor-ai',
+              expected_version: '0.57.0',
+              min_free_disk_bytes: 209715200,
+              disk_space_ok: true,
+              install_stage: 'idle',
+              downloaded_bytes: 0,
+            },
+            process_running: false,
+            active_turn: false,
+          },
+        })
+      }
       if (url === '/api/clash/proxies') {
         return jsonResponse({
           proxies: { proxy: { type: 'Selector', now: 'us-socks-1', all: ['us-socks-1', 'jp-socks-2'] } },
@@ -270,6 +289,25 @@ describe('Harbor Console integration', () => {
       if (url === '/api/version') {
         return jsonResponse({ success: true, data: { current: '0.51.3', latest: null, has_update: false } })
       }
+      if (url === '/api/ai/status') {
+        return jsonResponse({
+          success: true,
+          data: {
+            key: { configured: false },
+            plugin: {
+              state: 'not_installed',
+              binary_path: '/var/lib/harbor/ai/harbor-ai',
+              expected_version: '0.57.0',
+              min_free_disk_bytes: 209715200,
+              disk_space_ok: true,
+              install_stage: 'idle',
+              downloaded_bytes: 0,
+            },
+            process_running: false,
+            active_turn: false,
+          },
+        })
+      }
       if (url === '/api/clash/proxies') {
         return jsonResponse({ proxies: { proxy: { type: 'Selector', now: 'us-vip', all: ['us-vip'] } } })
       }
@@ -331,9 +369,11 @@ describe('Harbor Console integration', () => {
     expect(await screen.findByRole('region', { name: '订阅源' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: '手动节点' })).toBeInTheDocument()
 
-    // Navigate to 系统设置 and verify MCP switch is accessible & no duplicate route-mode group exists
+    // Navigate to 系统设置 and verify Built-in AI panel replaces external MCP & no duplicate route-mode group exists
     await user.click(within(nav).getByRole('button', { name: /系统设置/ }))
-    expect(await screen.findByRole('switch', { name: 'MCP 端点开关' })).toBeInTheDocument()
+    expect(await screen.findByText('内置 DeepSeek AI 助手')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /打开 AI 助手/ })).toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'MCP 端点开关' })).toBeNull()
     expect(screen.queryByRole('group', { name: '分流模式设置' })).toBeNull()
     expect(screen.queryByRole('group', { name: '分流模式切换' })).toBeNull()
 
@@ -389,6 +429,25 @@ describe('Harbor Console integration', () => {
       }
       if (url === '/api/version') {
         return jsonResponse({ success: true, data: { current: '0.51.3', latest: null, has_update: false } })
+      }
+      if (url === '/api/ai/status') {
+        return jsonResponse({
+          success: true,
+          data: {
+            key: { configured: false },
+            plugin: {
+              state: 'not_installed',
+              binary_path: '/var/lib/harbor/ai/harbor-ai',
+              expected_version: '0.57.0',
+              min_free_disk_bytes: 209715200,
+              disk_space_ok: true,
+              install_stage: 'idle',
+              downloaded_bytes: 0,
+            },
+            process_running: false,
+            active_turn: false,
+          },
+        })
       }
       if (url === '/api/clash/proxies') {
         return jsonResponse({

@@ -53,6 +53,7 @@ pub struct AppState {
     /// 定时刷新配置/开关变化或服务关闭时唤醒调度循环重算（见 `runtime::scheduler`）。
     pub scheduled_refresh_wake: Notify,
     pub proxy_traffic: crate::services::proxy_traffic::ProxyTrafficHub,
+    pub ai: crate::services::ai::AiRuntime,
     pub subscription_refresh: SubscriptionRefresh,
     pub(crate) subscription_recovery: recovery::SubscriptionRecovery,
     /// Latest foreground refresh generation that accepted a subscription
@@ -183,6 +184,7 @@ impl AppState {
             sub_refresh_cancel: Notify::new(),
             scheduled_refresh_wake: Notify::new(),
             proxy_traffic: crate::services::proxy_traffic::ProxyTrafficHub::default(),
+            ai: crate::services::ai::AiRuntime::default(),
             subscription_refresh: SubscriptionRefresh::default(),
             subscription_recovery: recovery::SubscriptionRecovery::default(),
             sub_refresh_success_generation: AtomicU64::new(0),
@@ -342,7 +344,6 @@ mod tests {
             nodes: vec![],
             custom_rules: vec![],
             route_mode: Default::default(),
-            mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),
@@ -374,7 +375,6 @@ mod tests {
             nodes: vec![],
             custom_rules: vec![],
             route_mode: Default::default(),
-            mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),

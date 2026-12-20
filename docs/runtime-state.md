@@ -1,6 +1,6 @@
 # 运行状态与配置事务
 
-REST 与 MCP 共用同一业务状态层。内核生命周期、订阅拉取与配置提交分别建模：**请求返回不代表配置已提交，写盘成功也不代表内核已就绪**。
+REST API 与内置 AI 内环工具桥共用同一业务状态层。内核生命周期、订阅拉取与配置提交分别建模：**请求返回不代表配置已提交，写盘成功也不代表内核已就绪**。
 
 ## 状态归属
 
@@ -11,7 +11,7 @@ REST 与 MCP 共用同一业务状态层。内核生命周期、订阅拉取与�
 | `subscription_refresh` | [subscriptions](../crates/harbor-core/src/state/subscriptions.rs) 管理的拉取活动、结果与等待计时 |
 | `sub_refresh_success_generation` / 节点快照 | 已接受响应并完成提交的代次与本地节点材料 |
 
-`/api/status` 与 MCP `get_status` 共用同一投影；`initializing` 仅表示首次启动资源初始化。
+`/api/status` 与内置 AI `get_status` 共用同一投影；`initializing` 仅表示首次启动资源初始化。
 
 ## 锁序、内核生命周期与关机
 
@@ -26,9 +26,9 @@ REST 与 MCP 共用同一业务状态层。内核生命周期、订阅拉取与�
 
 ## 业务入口与配置事务
 
-REST handler 只做参数解析并调用 `services/commands/`（经 `responses.rs` 映射），MCP 直接复用同一命令层。
+REST handler 只做参数解析并调用 `services/commands/`（经 `responses.rs` 映射），内置 AI 内部回环工具层直接复用同一命令层。
 
-**断连不取消写事务**：所有非安全 HTTP 方法（含 `POST /mcp`）在中间件完整收完请求体（默认上限 2 MiB、限时 30 秒，超时 408，关机取消返 503）后登记 mutation guard 并在独立任务中执行，避免热重载切网导致连接断开时半途取消事务。只读请求与 WebSocket 仍随断连取消。
+**断连不取消写事务**：所有非安全 HTTP 方法在中间件完整收完请求体（默认上限 2 MiB、限时 30 秒，超时 408，关机取消返 503）后登记 mutation guard 并在独立任务中执行，避免热重载切网导致连接断开时半途取消事务。只读请求、SSE 与 WebSocket 仍随断连取消。
 
 | 操作类别 | 事务与提交规则 |
 | --- | --- |
@@ -36,14 +36,14 @@ REST handler 只做参数解析并调用 `services/commands/`（经 `responses.r
 | 工位终端（`terminals`） | 修改备注仅写稳定层 `config.yaml`，不触发内核重载；`POST /api/terminals/assign` 单事务原子更新 `/32` 出口规则 |
 | 订阅编辑 / 刷新 | 锁内登记代次 → 删除优先筛选已接受快照，其余锁外拉取 → 锁内核对代次、合并最新配置（保留并发的策略/倍率/规则修改） |
 | 策略 / 倍率偏好 | `apply_preference` 快照偏好文件、写 requested 值并应用候选；失败按原字节恢复文件（原缺失则删）与内存 |
-| MCP / 定时刷新设置 | 仅提交稳定层与内存，不激活内核；定时变更经 `Notify` 唤醒调度器重算 |
+| 定时刷新设置 | 仅提交稳定层与内存，不激活内核；定时变更经 `Notify` 唤醒调度器重算 |
 | 手动切换节点 | 统一经 `services/proxy`：校验 selector、调用 Clash PUT、写 `.last_proxy` 并淘汰旧恢复任务 |
 
 **提交与回滚边界**：
 
 - **严格检查点**：active `config.json` 与 `node-bindings.json` 由 `RuntimeCheckpoint` 严格快照（不可读即拒编辑）；激活失败恢复两者，持久化失败回滚运行态且不发布候选诊断。
 - **候选生成与校验**：先剔除 `detour` 前置缺失的节点及其依赖链，将引用缺失节点的自定义规则与 `access_ports`（路由 + DNS）原位改写为 `reject`，再对剩余配置执行限时 10 秒的 `sing-box check`。
-- **回滚与缓存契约**：回滚持锁但不联网，依次尝试内存快照、`config.json.cache`（须匹配 `RUNTIME_CONFIG_SCHEMA_VERSION = 6` 清单与输入指纹）、本地订阅快照/手动节点。已接受订阅快照始终先更新内存；`node-bindings.json` 携带快照指纹，重启拒绝失配旧快照。仅保证进程内失败回滚，不承诺崩溃跨文件原子性。
+- **回滚与缓存契约**：回滚持锁但不联网，依次尝试内存快照、`config.json.cache`（须匹配 `RUNTIME_CONFIG_SCHEMA_VERSION = 8` 清单与输入指纹）、本地订阅快照/手动节点。已接受订阅快照始终先更新内存；`node-bindings.json` 携带快照指纹，重启拒绝失配旧快照。仅保证进程内失败回滚，不承诺崩溃跨文件原子性。
 - 生成配置始终开启 `route.find_process: true` 供面板展示进程；路径一律取自 `AppState`（见 [Profile](profiles.md)）。
 
 ## 订阅刷新与恢复
@@ -65,4 +65,4 @@ REST handler 只做参数解析并调用 `services/commands/`（经 `responses.r
 
 ## 回归测试
 
-覆盖旧启动/重载/watchdog 竞争、停服/关机/升级排空、Ready 发布、空列表与缓存清单、前后台重试、提交与偏好原字节回滚、REST/MCP 一致性及双重失败报告。执行命令见[测试隔离与维护约定](development.md#测试隔离与维护约定)。
+覆盖旧启动/重载/watchdog 竞争、停服/关机/升级排空（同步终止按需拉起的 `harbor-ai` 伴生进程）、Ready 发布、空列表与缓存清单、前后台重试、提交与偏好原字节回滚、REST 与内环 AI 工具一致性及双重失败报告。执行命令见[测试隔离与维护约定](development.md#测试隔离与维护约定)。

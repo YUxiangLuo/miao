@@ -175,10 +175,6 @@ pub struct Config {
     /// 多店铺局域网专属端口入站配置（空列表省略以保持旧配置与缓存哈希兼容）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub access_ports: Vec<AccessPortConfig>,
-    /// MCP 端点（POST /mcp，JSON-RPC 工具接口）开关。
-    /// Linux 面板绑 0.0.0.0，开启后局域网可达——默认关闭，按需显式开启。
-    #[serde(default)]
-    pub mcp: bool,
     /// 节点选择策略：易变层字段——仍从 config.yaml 反序列化（向后兼容旧配置），
     /// 但不再写入稳定层；运行值落 volatile.yaml。
     #[serde(default, skip_serializing)]
@@ -226,8 +222,6 @@ pub struct StableConfig {
     pub terminals: Vec<TerminalRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub access_ports: Vec<AccessPortConfig>,
-    #[serde(default)]
-    pub mcp: bool,
     #[serde(default, skip_serializing_if = "ScheduledRefresh::is_default")]
     pub scheduled_refresh: ScheduledRefresh,
     #[serde(default, skip_serializing_if = "NodeSelect::serde_is_manual")]
@@ -276,7 +270,6 @@ impl From<&Config> for StableConfig {
             custom_rules: config.custom_rules.clone(),
             terminals: Vec::new(),
             access_ports: config.access_ports.clone(),
-            mcp: config.mcp,
             // 定时刷新与工位档案只存在于稳定层（没有易变覆盖）。
             scheduled_refresh: ScheduledRefresh::default(),
             node_select: config.node_select,
@@ -295,7 +288,6 @@ impl StableConfig {
             nodes: self.nodes.clone(),
             custom_rules: self.custom_rules.clone(),
             access_ports: self.access_ports.clone(),
-            mcp: self.mcp,
             node_select: self.node_select,
             max_multiplier: self.max_multiplier,
             route_mode: self.route_mode,
@@ -321,7 +313,6 @@ impl StableConfig {
             custom_rules: config.custom_rules.clone(),
             terminals: self.terminals.clone(),
             access_ports: config.access_ports.clone(),
-            mcp: config.mcp,
             scheduled_refresh: self.scheduled_refresh.clone(),
             node_select: self.node_select,
             max_multiplier: self.max_multiplier,
@@ -387,7 +378,6 @@ nodes: []
             nodes: vec![],
             custom_rules: vec![],
             route_mode: super::RouteMode::Global,
-            mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),
@@ -407,7 +397,6 @@ nodes: []
             nodes: vec![],
             custom_rules: vec![],
             route_mode: Default::default(),
-            mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),
@@ -614,7 +603,7 @@ nodes: []
             ..VolatileConfig::default()
         }));
         let mut changed = effective;
-        changed.mcp = true;
+        changed.subs.push("https://example.com/sub".to_string());
         let saved = stable.with_stable_fields_from(&changed);
         let yaml = yaml_serde::to_string(&saved).unwrap();
 
@@ -622,8 +611,29 @@ nodes: []
         assert!(yaml.contains("node_select: fastest_hk"));
         assert!(yaml.contains("max_multiplier"));
         assert!(yaml.contains("6.5"));
-        assert!(yaml.contains("mcp: true"));
+        assert!(yaml.contains("https://example.com/sub"));
         assert_eq!(saved.node_select, NodeSelect::Fastest(Region::Hk));
         assert_eq!(saved.max_multiplier, NodeMultiplier::parse("6.5"));
+    }
+
+    #[test]
+    fn config_ignores_legacy_mcp_field_and_strips_it_on_save() {
+        use super::StableConfig;
+
+        let yaml = r#"
+port: 6161
+mcp: true
+subs:
+  - https://example.com/sub
+nodes: []
+"#;
+        let config: Config = yaml_serde::from_str(yaml).unwrap();
+        assert_eq!(config.port, Some(6161));
+        assert_eq!(config.subs, vec!["https://example.com/sub"]);
+        assert!(!yaml_serde::to_string(&config).unwrap().contains("mcp"));
+
+        let stable: StableConfig = yaml_serde::from_str(yaml).unwrap();
+        assert_eq!(stable.port, Some(6161));
+        assert!(!yaml_serde::to_string(&stable).unwrap().contains("mcp"));
     }
 }

@@ -35,7 +35,6 @@ const INITIAL_STATUS: StatusData = {
   vps_supported: true,
   platform: 'linux',
   warnings: [],
-  mcp: false,
 }
 
 function isSameResourceValue<T>(previous: T, next: T): boolean {

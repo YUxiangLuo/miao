@@ -7,7 +7,7 @@ use tokio::{
 };
 
 use crate::{
-    models::{Config, NodeSelect, Region, RuntimePhase},
+    models::{Config, NodeSelect, Region, RuntimePhase, ScheduledRefreshRequest},
     services::{
         config::{gen_config_from_nodes, install_prepared_runtime},
         singbox::{kernel_status, start_sing_internal, stop_sing_internal},
@@ -30,7 +30,6 @@ async fn wait_for_phase(
 
 async fn fixture() -> (tempfile::TempDir, Arc<AppState>) {
     let config = Config {
-        mcp: true,
         node_select: NodeSelect::Fastest(Region::Tw),
         nodes: ["台湾节点", "日本节点"].iter().map(|tag| serde_json::json!({
             "type":"trojan", "tag":tag, "server":"192.0.2.1", "server_port":443, "password":"fixture"
@@ -54,20 +53,15 @@ async fn fixture() -> (tempfile::TempDir, Arc<AppState>) {
 
 #[tokio::test]
 async fn disconnected_node_selection_finishes_reload_and_commits_state() {
-    disconnected_selection(false, false).await;
-}
-
-#[tokio::test]
-async fn disconnected_mcp_selection_finishes_reload_and_commits_state() {
-    disconnected_selection(true, false).await;
+    disconnected_selection(false).await;
 }
 
 #[tokio::test]
 async fn disconnected_selection_still_rolls_back_a_failed_commit() {
-    disconnected_selection(false, true).await;
+    disconnected_selection(true).await;
 }
 
-async fn disconnected_selection(via_mcp: bool, fail_commit: bool) {
+async fn disconnected_selection(fail_commit: bool) {
     let (_root, state) = fixture().await;
     let before = kernel_status(&state).await;
     let original_runtime = tokio::fs::read(&state.runtime_paths.active_config)
@@ -77,18 +71,21 @@ async fn disconnected_selection(via_mcp: bool, fail_commit: bool) {
     let address = listener.local_addr().unwrap();
     let app = super::build_router(state.clone());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let (path, body) = if via_mcp {
-        ("/mcp", serde_json::json!({"jsonrpc":"2.0", "id":1,"method":"tools/call", "params":{"name":"set_node_select","arguments":{"select":"fastest_jp"}}}).to_string())
-    } else {
-        (
-            "/api/node-select",
-            r#"{"node_select":"fastest_jp"}"#.to_string(),
-        )
-    };
+    let (path, body) = (
+        "/api/node-select",
+        r#"{"node_select":"fastest_jp"}"#.to_string(),
+    );
     let mut connection = TcpStream::connect(address).await.unwrap();
-    connection.write_all(format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nMCP-Protocol-Version: {}\r\nContent-Length: {}\r\n\r\n{body}", crate::services::mcp::MCP_PROTOCOL_VERSION, body.len()
-    ).as_bytes()).await.unwrap();
+    connection
+        .write_all(
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
     wait_for_phase(&state, RuntimePhase::Reloading)
         .await
         .unwrap();
@@ -165,10 +162,7 @@ enum WriteOutcome {
 }
 
 async fn shutdown_after_disconnect(outcome: WriteOutcome) {
-    let (_root, state) = isolated_stopped_state(Config {
-        mcp: true,
-        ..Default::default()
-    });
+    let (_root, state) = isolated_stopped_state(Config::default());
     if matches!(outcome, WriteOutcome::Failed) {
         tokio::fs::create_dir(&state.config_path).await.unwrap();
     }
@@ -200,9 +194,12 @@ async fn shutdown_after_disconnect(outcome: WriteOutcome) {
                         panic!("injected write panic");
                     }
                     let response = crate::responses::command_result(
-                        crate::services::commands::settings::set_mcp(
+                        crate::services::commands::settings::set_scheduled_refresh(
                             target,
-                            crate::models::McpRequest { enabled: false },
+                            ScheduledRefreshRequest {
+                                enabled: true,
+                                times: vec!["04:00".to_string()],
+                            },
                         )
                         .await,
                     );
@@ -242,7 +239,7 @@ async fn shutdown_after_disconnect(outcome: WriteOutcome) {
     let exited_early = timeout(Duration::from_millis(100), &mut server)
         .await
         .is_ok();
-    let before_release = state.config.read().await.mcp;
+    let before_release = state.stable_config.read().await.scheduled_refresh.enabled;
     resume.notify_one();
     timeout(Duration::from_secs(1), completed.notified())
         .await
@@ -253,51 +250,46 @@ async fn shutdown_after_disconnect(outcome: WriteOutcome) {
             .unwrap()
             .unwrap();
     }
-    let after_release = state.config.read().await.mcp;
+    let after_release = state.stable_config.read().await.scheduled_refresh.enabled;
     assert!(
         !exited_early,
         "server reported shutdown complete while an accepted write was still waiting to commit"
     );
-    assert!(before_release);
-    assert_eq!(after_release, !matches!(outcome, WriteOutcome::Committed));
+    assert!(!before_release);
+    assert_eq!(after_release, matches!(outcome, WriteOutcome::Committed));
     if matches!(outcome, WriteOutcome::Committed) {
         let saved: crate::models::StableConfig =
             yaml_serde::from_str(&tokio::fs::read_to_string(&state.config_path).await.unwrap())
                 .unwrap();
-        assert!(!saved.mcp);
+        assert!(saved.scheduled_refresh.enabled);
     }
     assert_eq!(state.lifecycle.snapshot().phase, RuntimePhase::Stopped);
 }
 
 #[tokio::test]
-async fn shutdown_rejects_new_rest_and_mcp_writes_but_allows_status_reads() {
+async fn shutdown_rejects_new_rest_writes_but_allows_status_reads() {
     use crate::test_support::{empty_request, json_request, response_json};
     use tower::ServiceExt;
-    let (_root, state) = isolated_stopped_state(Config {
-        mcp: true,
-        ..Default::default()
-    });
+    let (_root, state) = isolated_stopped_state(Config::default());
     crate::runtime::shutdown_runtime(&state).await;
     let app = super::build_router(state.clone());
-    for uri in ["/api/mcp", "/mcp"] {
-        let response = app
-            .clone()
-            .oneshot(json_request(
-                "POST",
-                uri,
-                serde_json::json!({"enabled":false}),
-            ))
-            .await
-            .unwrap();
-        assert_eq!(
-            response.status(),
-            axum::http::StatusCode::SERVICE_UNAVAILABLE
-        );
-        let body = response_json(response).await;
-        assert_eq!(body["success"], false);
-        assert_eq!(body["message"], "Service is shutting down");
-    }
-    assert!(state.config.read().await.mcp);
+    let response = app
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            "/api/scheduled-refresh",
+            serde_json::json!({"enabled":true,"times":["04:00"]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+    let body = response_json(response).await;
+    assert_eq!(body["success"], false);
+    assert_eq!(body["message"], "Service is shutting down");
+    assert!(!state.stable_config.read().await.scheduled_refresh.enabled);
     assert!(!state.config_path.exists());
     let response = app
         .oneshot(empty_request("GET", "/api/status"))
@@ -337,34 +329,29 @@ async fn http_upgrade_handoff_exempts_its_own_middleware_registration() {
 }
 
 #[tokio::test]
-async fn upgrade_quiescence_rejects_rest_and_mcp_writes_then_reopens_on_failure() {
+async fn upgrade_quiescence_rejects_rest_writes_then_reopens_on_failure() {
     use crate::test_support::{empty_request, json_request, response_json};
     use tower::ServiceExt;
-    let (_root, state) = isolated_stopped_state(Config {
-        mcp: true,
-        ..Default::default()
-    });
+    let (_root, state) = isolated_stopped_state(Config::default());
     let quiescence = state.quiesce_for_upgrade().await.unwrap();
     let app = super::build_router(state.clone());
-    for uri in ["/api/mcp", "/mcp"] {
-        let response = app
-            .clone()
-            .oneshot(json_request(
-                "POST",
-                uri,
-                serde_json::json!({"enabled":false}),
-            ))
-            .await
-            .unwrap();
-        assert_eq!(
-            response.status(),
-            axum::http::StatusCode::SERVICE_UNAVAILABLE
-        );
-        assert_eq!(
-            response_json(response).await["message"],
-            "Service is preparing an upgrade"
-        );
-    }
+    let response = app
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            "/api/scheduled-refresh",
+            serde_json::json!({"enabled":true,"times":["04:00"]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        response_json(response).await["message"],
+        "Service is preparing an upgrade"
+    );
     assert!(app
         .clone()
         .oneshot(empty_request("GET", "/api/status"))
@@ -376,23 +363,23 @@ async fn upgrade_quiescence_rejects_rest_and_mcp_writes_then_reopens_on_failure(
     let response = app
         .oneshot(json_request(
             "POST",
-            "/api/mcp",
-            serde_json::json!({"enabled":false}),
+            "/api/scheduled-refresh",
+            serde_json::json!({"enabled":true,"times":["04:00"]}),
         ))
         .await
         .unwrap();
     assert_eq!(response_json(response).await["success"], true);
-    assert!(!state.config.read().await.mcp);
+    assert!(state.stable_config.read().await.scheduled_refresh.enabled);
 }
 
 #[tokio::test]
 async fn shutdown_cancels_incomplete_rest_body_before_stopping_kernel() {
-    shutdown_with_incomplete_body("/api/mcp", false).await;
+    shutdown_with_incomplete_body("/api/scheduled-refresh", false).await;
 }
 
 #[tokio::test]
-async fn shutdown_cancels_incomplete_chunked_mcp_body_before_stopping_kernel() {
-    shutdown_with_incomplete_body("/mcp", true).await;
+async fn shutdown_cancels_incomplete_chunked_rest_body_before_stopping_kernel() {
+    shutdown_with_incomplete_body("/api/scheduled-refresh", true).await;
 }
 
 async fn shutdown_with_incomplete_body(path: &str, chunked: bool) {
@@ -452,7 +439,7 @@ async fn shutdown_with_incomplete_body(path: &str, chunked: bool) {
     finished.unwrap().unwrap();
     assert!(!status.running);
     assert_eq!(status.phase, RuntimePhase::Stopped);
-    assert!(state.config.read().await.mcp);
+    assert!(!state.stable_config.read().await.scheduled_refresh.enabled);
     assert!(!state.config_path.exists());
 }
 
@@ -461,13 +448,10 @@ async fn incomplete_body_times_out_without_starting_a_write() {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
 
-    let (_root, state) = isolated_stopped_state(Config {
-        mcp: true,
-        ..Default::default()
-    });
+    let (_root, state) = isolated_stopped_state(Config::default());
     let request = Request::builder()
         .method("POST")
-        .uri("/api/mcp")
+        .uri("/api/scheduled-refresh")
         .header("Content-Type", "application/json")
         .body(Body::from_stream(futures::stream::pending::<
             Result<axum::body::Bytes, std::io::Error>,
@@ -481,7 +465,7 @@ async fn incomplete_body_times_out_without_starting_a_write() {
     .expect("body reception must have its own deadline")
     .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::REQUEST_TIMEOUT);
-    assert!(state.config.read().await.mcp);
+    assert!(!state.stable_config.read().await.scheduled_refresh.enabled);
     assert!(!state.config_path.exists());
     timeout(
         Duration::from_secs(1),
@@ -496,13 +480,10 @@ async fn buffered_writes_preserve_default_and_overridden_body_limits() {
     use axum::{body::Body, extract::DefaultBodyLimit, http::Request};
     use tower::ServiceExt;
 
-    let (_root, state) = isolated_stopped_state(Config {
-        mcp: true,
-        ..Default::default()
-    });
+    let (_root, state) = isolated_stopped_state(Config::default());
     for limit in [None, Some(8)] {
         let mut app = super::build_router(state.clone());
-        let mut body = r#"{"enabled":false}"#.to_string();
+        let mut body = r#"{"enabled":false,"times":[]}"#.to_string();
         if let Some(limit) = limit {
             app = app.layer(DefaultBodyLimit::max(limit));
         } else {
@@ -510,7 +491,7 @@ async fn buffered_writes_preserve_default_and_overridden_body_limits() {
         }
         let request = Request::builder()
             .method("POST")
-            .uri("/api/mcp")
+            .uri("/api/scheduled-refresh")
             .header("Content-Type", "application/json")
             .body(Body::from(body))
             .unwrap();
@@ -519,7 +500,7 @@ async fn buffered_writes_preserve_default_and_overridden_body_limits() {
             axum::http::StatusCode::PAYLOAD_TOO_LARGE
         );
     }
-    assert!(state.config.read().await.mcp);
+    assert!(!state.stable_config.read().await.scheduled_refresh.enabled);
     assert!(!state.config_path.exists());
 }
 
@@ -528,13 +509,10 @@ async fn failed_body_reception_does_not_start_a_write() {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
 
-    let (_root, state) = isolated_stopped_state(Config {
-        mcp: true,
-        ..Default::default()
-    });
+    let (_root, state) = isolated_stopped_state(Config::default());
     let request = Request::builder()
         .method("POST")
-        .uri("/api/mcp")
+        .uri("/api/scheduled-refresh")
         .header("Content-Type", "application/json")
         .body(Body::from_stream(futures::stream::once(async {
             Err::<axum::body::Bytes, _>(std::io::Error::other("body interrupted"))
@@ -545,7 +523,7 @@ async fn failed_body_reception_does_not_start_a_write() {
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
-    assert!(state.config.read().await.mcp);
+    assert!(!state.stable_config.read().await.scheduled_refresh.enabled);
     assert!(!state.config_path.exists());
     timeout(
         Duration::from_secs(1),
@@ -563,18 +541,17 @@ async fn shutdown_as_body_finishes_still_rejects_the_write() {
     };
     use tower::ServiceExt;
 
-    let (_root, state) = isolated_stopped_state(Config {
-        mcp: true,
-        ..Default::default()
-    });
+    let (_root, state) = isolated_stopped_state(Config::default());
     let closing = state.clone();
     let request = Request::builder()
         .method("POST")
-        .uri("/api/mcp")
+        .uri("/api/scheduled-refresh")
         .header("Content-Type", "application/json")
         .body(Body::from_stream(futures::stream::once(async move {
             closing.lifecycle.shutdown();
-            Ok::<_, std::io::Error>(Bytes::from_static(br#"{"enabled":false}"#))
+            Ok::<_, std::io::Error>(Bytes::from_static(
+                br#"{"enabled":true,"times":["04:00"]}"#,
+            ))
         })))
         .unwrap();
     let response = super::build_router(state.clone())
@@ -585,6 +562,6 @@ async fn shutdown_as_body_finishes_still_rejects_the_write() {
         response.status(),
         axum::http::StatusCode::SERVICE_UNAVAILABLE
     );
-    assert!(state.config.read().await.mcp);
+    assert!(!state.stable_config.read().await.scheduled_refresh.enabled);
     assert!(!state.config_path.exists());
 }

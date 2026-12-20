@@ -24,7 +24,8 @@ const CACHE_MANIFEST_VERSION: u32 = 1;
 // Version 5 bootstraps subscription DNS/connections independently of the default proxy.
 // Version 6 puts domestic/private bypass first and binds DNS cache tags to nodes.
 // Version 7 used custom-first routing before domestic-first became default; reject it too.
-const RUNTIME_CONFIG_SCHEMA_VERSION: u32 = 6;
+// Version 8 adds the built-in api.deepseek.com direct bootstrap rule for AI recovery.
+const RUNTIME_CONFIG_SCHEMA_VERSION: u32 = 8;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct CacheManifest {
@@ -494,20 +495,6 @@ async fn remove_file_durable(path: &Path) -> AppResult<()> {
                 )
             })?;
     }
-    Ok(())
-}
-
-/// Persist only the stable fields. Used by settings such as MCP that do not
-/// affect sing-box or the volatile runtime preferences.
-pub async fn save_stable_fields(state: &Arc<AppState>, config: &Config) -> AppResult<()> {
-    let stable = state
-        .stable_config
-        .read()
-        .await
-        .with_stable_fields_from(config);
-    let yaml = yaml_serde::to_string(&stable)?;
-    write_file_transactional(&state.config_path, yaml.as_bytes()).await?;
-    *state.stable_config.write().await = stable;
     Ok(())
 }
 
@@ -995,7 +982,7 @@ mod tests {
                 .unwrap(),
             );
             let changed = crate::models::Config {
-                mcp: true,
+                subs: vec!["https://a.example.com".to_string()],
                 ..crate::models::Config::default()
             };
             let error =
@@ -1007,7 +994,7 @@ mod tests {
                 .contains("both config files were restored"));
             assert!(!stable.exists());
             assert!(!volatile.exists());
-            assert!(!state.stable_config.read().await.mcp);
+            assert!(state.stable_config.read().await.subs.is_empty());
         }
     }
 
@@ -1020,7 +1007,7 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let config_path = temp_dir.path().join("config.yaml");
         let volatile_path = temp_dir.path().join("volatile.yaml");
-        tokio::fs::write(&config_path, b"mcp: false\n")
+        tokio::fs::write(&config_path, b"subs: []\n")
             .await
             .unwrap();
         tokio::fs::write(&volatile_path, b"node_select: manual\n")
@@ -1031,7 +1018,7 @@ mod tests {
                 .unwrap(),
         );
         let changed = Config {
-            mcp: true,
+            subs: vec!["https://a.example.com".to_string()],
             ..Config::default()
         };
 
@@ -1045,7 +1032,7 @@ mod tests {
         assert!(err.contains("injected rollback failure"));
         assert_ne!(
             tokio::fs::read(&config_path).await.unwrap(),
-            b"mcp: false\n"
+            b"subs: []\n"
         );
     }
 
@@ -1280,9 +1267,9 @@ mod tests {
             .await
             .unwrap();
         let mut manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        // v3 skipped missing nodes; v5/v7 put custom rules before domestic bypass.
-        // Neither policy may survive a cold start into domestic-first routing.
-        for version in [3, 5, 7] {
+        // v3 skipped missing nodes; v5/v7 put custom rules before domestic bypass;
+        // v6 lacked the built-in api.deepseek.com AI recovery direct bootstrap.
+        for version in [3, 5, 6, 7] {
             manifest["runtime_schema_version"] = serde_json::json!(version);
             tokio::fs::write(
                 &state.runtime_paths.cache_manifest,

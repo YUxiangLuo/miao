@@ -1264,9 +1264,9 @@ mod tests {
             assert_eq!(
                 rules.len(),
                 if route_mode == RouteMode::Global {
-                    6
+                    7
                 } else {
-                    9
+                    10
                 }
             );
 
@@ -1286,9 +1286,9 @@ mod tests {
             assert_eq!(
                 dns_rules.len(),
                 if route_mode == RouteMode::Global {
-                    3
-                } else {
                     4
+                } else {
+                    5
                 }
             );
         }

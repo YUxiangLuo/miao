@@ -100,8 +100,6 @@ pub struct StatusData {
     pub warnings: Vec<RuntimeWarning>,
     pub vps_supported: bool,
     pub platform: &'static str,
-    /// MCP 端点（POST /mcp）开关状态
-    pub mcp: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -220,13 +218,7 @@ pub struct DeleteRuleRequest {
     pub raw: String,
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct McpRequest {
-    pub enabled: bool,
-}
-
-/// 定时刷新设置请求（面板/MCP 共用）。
+/// 定时刷新设置请求。
 /// `times` 是每天的执行时刻 "HH:MM"，按运行主机的系统本地时区解释；
 /// 启用时至少需要一个有效时刻。
 #[derive(Deserialize)]

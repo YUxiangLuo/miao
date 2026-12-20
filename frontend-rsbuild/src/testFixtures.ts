@@ -35,7 +35,6 @@ export function statusMock(overrides: Partial<StatusData> = {}): StatusData {
     multiplier_options: [],
     vps_supported: true,
     platform: 'linux',
-    mcp: false,
     ...overrides,
     warnings: overrides.warnings ?? [],
   }

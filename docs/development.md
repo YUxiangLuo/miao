@@ -2,10 +2,11 @@
 
 Harbor 日常在 Linux 开发、测试与发布，通过 GitHub Actions 统一产出 Linux / OpenWrt（`amd64`、`arm64`）单二进制与 Windows 桌面 NSIS 安装包。Workspace 包含：
 
-- `crates/harbor-core`：配置、REST/MCP、内核编排与运行状态机（默认成员）
+- `crates/harbor-core`：配置、REST API、内置 AI 进程/插件托管、内核编排与运行状态机（默认成员）
 - `crates/harbor-cli`：CLI 入口（默认成员）
 - `desktop/src-tauri`：Windows 窗口、托盘与 UAC 提权外壳（非默认成员，Linux 开发无需 WebKitGTK）
 - `frontend-rsbuild`：SolidJS 2.0 控制台，构建到 `public/` 后由 Rust 嵌入
+- `ai-agent`：可选按需下载的 `harbor-ai` 伴生引擎（`Bun 1.5 AoT` + `@earendil-works/pi-durable` + `bun:sqlite`）
 
 ## 开发入口
 
@@ -15,21 +16,22 @@ Harbor 日常在 Linux 开发、测试与发布，通过 GitHub Actions 统一�
 | --- | --- |
 | `./dev.sh test [过滤]` | 无资源纯 Rust 核心测试（无需 Bun / 内核资源） |
 | `./dev.sh test --embedded [过滤]` | 构建前端、按需创建临时测试桩并运行带资源测试 |
-| `./dev.sh check [all\|core\|rust\|frontend\|scripts\|windows\|desktop]` | 按范围执行检查；默认 `all`（scripts + frontend + 双资源模式 Rust fmt/Clippy/test） |
-| `./dev.sh audit` | 前端与 Rust 依赖审计（需联网与 `cargo-audit`） |
+| `./dev.sh check [all\|core\|rust\|frontend\|ai\|scripts\|windows\|desktop]` | 按范围执行检查；默认 `all`（scripts + frontend + ai + 双资源模式 Rust fmt/Clippy/test） |
+| `./dev.sh audit` | 前端、`ai-agent` 与 Rust 依赖审计（需联网与 `cargo-audit`） |
 | `./dev.sh types` | 从 Rust serde 模型重新生成 `frontend-rsbuild/src/types/api.ts` |
-| `./dev.sh build [native\|amd64\|arm64\|windows-amd64\|desktop\|all]` | 构建前端与 release 产物，缺失或过期时自动准备内核/规则（支持 `--refresh-kernel`、`--skip-frontend`） |
+| `./dev.sh build [native\|amd64\|arm64\|windows-amd64\|desktop\|ai\|all]` | 构建前端与 release 产物（`ai` 编译本机 `harbor-ai` AoT 二进制及 `.zst` 包），缺失或过期时自动准备内核/规则 |
 | `./dev.sh kernel [amd64\|arm64\|windows-amd64\|all]` | 重建固定内核与规则（`--kernel-only` 跳过规则） |
 | `./dev.sh netns [程序路径]` | Linux 命名空间真实内核隔离验收（默认 `target/release/harbor-cli`） |
 | `./dev.sh version vX.Y.Z` | 离线更新 `Cargo.toml` 与 `Cargo.lock` workspace 版本 |
 | `./dev.sh release [--push]` | 校验发版状态；加 `--push` 后打 tag 并推送触发 GitHub Actions 发布 |
 
+- `./dev.sh version vX.Y.Z` 同步更新 `Cargo.toml`、`Cargo.lock` 与 `ai-agent/package.json` 版本号。
 - `check scripts` 需 Bun、ShellCheck、jq（使用临时目录和假命令，不触碰本机服务）。
 - 不带 `embedded-assets` 特性时面板返回 503、内核提取返回明确错误；`test --embedded` 仅为缺失内核/规则生成临时桩并自动清理，绝不覆盖已有真实资源。
 
 ## GitHub Actions CI 与发布流程
 
-- **快速 CI（[ci.yml](../.github/workflows/ci.yml)）**：推送或 PR 到 `master` 时并行运行 `scripts`、`frontend`、`rust-linux` 与 `rust-windows-cross`（MinGW-w64 交叉 Clippy）。
+- **快速 CI（[ci.yml](../.github/workflows/ci.yml)）**：推送或 PR 到 `master` 时并行运行 `scripts`、`frontend`、`ai-agent`（含本机 Bun AoT 编译冒烟）、`rust-linux` 与 `rust-windows-cross`（MinGW-w64 交叉 Clippy）。
 - **定时审计（[audit.yml](../.github/workflows/audit.yml)）**：每周一 UTC 03:00（及手动触发）运行 `./dev.sh audit`。
 - **多平台发布（[release.yml](../.github/workflows/release.yml)）**：推送 `vX.Y.Z` tag 或手动 `workflow_dispatch`（支持 `draft` 与 `expected_version` 校验）触发。
 
@@ -41,7 +43,7 @@ git commit -am "chore: bump version to vX.Y.Z"
 ./dev.sh release --push
 ```
 
-Release 流水线顺序：**① Preflight**（校验 tag/版本/草稿防覆盖，统一锁定 Go 版本与规则集 SHA）→ **② 门禁与统一前端构建**（`verify-scripts`、`build-frontend`、`verify-rust`）→ **③ 跨平台并行构建**（`build-linux` 用 `cargo-zigbuild` 产出双架构 musl 并做 `--version` 冒烟；`build-windows` 重建内核、跑完整 Windows workspace Clippy/test 并打 NSIS 包）→ **④ 校验与原子发布**（检查 ELF/PE 头、内核规则一致性与 `.sha256`，上传 6 个标准产物；`release-manifest.json` 作为 Artifact 保留 90 天）。
+Release 流水线顺序：**① Preflight**（校验 tag/版本/草稿防覆盖，统一锁定 Go 版本与规则集 SHA）→ **② 门禁与统一前端构建**（`verify-scripts`、`build-frontend`、`verify-rust`）→ **③ 跨平台并行构建**（`build-linux` 用 `cargo-zigbuild` 产出双架构 musl 并做 `--version` 冒烟；`build-windows` 重建内核、跑完整 Windows workspace Clippy/test 并打 NSIS 包及 `harbor-ai-windows-amd64.exe.zst`；`build-ai-linux-{amd64,arm64}` 在原生架构 Runner 与 Alpine 容器内编译并冒烟校验 `glibc`/`musl` AoT 伴生引擎 `.zst` 包）→ **④ 校验与原子发布**（检查 ELF/PE/Zstd 头、内核规则一致性与全部 `.sha256`，原子上传主程序与可选 AI 伴生资产；`release-manifest.json` 作为 Artifact 保留 90 天）。
 
 ## 本地构建与生产部署
 

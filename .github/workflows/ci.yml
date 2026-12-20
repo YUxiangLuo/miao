@@ -39,6 +39,22 @@ jobs:
       - name: Run frontend checks
         run: ./dev.sh check frontend
 
+  ai-agent:
+    name: AI Companion (Typecheck, Test, AoT Smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-ai-${{ hashFiles('ai-agent/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-ai-
+            bun-${{ runner.os }}-
+      - name: Run AI companion checks & native AoT compile smoke test
+        run: ./dev.sh check ai
+
   rust-linux:
     name: Rust (Linux Core & Embedded)
     runs-on: ubuntu-latest

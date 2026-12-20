@@ -3,7 +3,7 @@ import type { JSX } from '@solidjs/web'
 import { ICON } from '../tokens'
 import { getMotionPreference, setMotionPreference, type MotionPreference } from '../motion'
 import { Button } from '../components/ui'
-import { McpControl } from '../components/McpControl'
+import { AiSettingsControl } from '../components/AiSettingsControl'
 import { formatUptime } from '../utils'
 import { describeVersionCheckFailure } from '../hooks/upgrade'
 import type { useAppController } from '../hooks/useAppController'
@@ -12,7 +12,7 @@ import {
   DownloadIcon,
   ShieldCheckIcon,
   SlidersIcon,
-  WaypointsIcon,
+  SparklesIcon,
 } from '../components/icons'
 
 type AppController = ReturnType<typeof useAppController>
@@ -84,21 +84,19 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           <div class="settings-row-top">
             <div class="settings-row-lead">
               <span class="feature-icon-badge violet" aria-hidden="true">
-                <WaypointsIcon size={16} />
+                <SparklesIcon size={16} />
               </span>
               <div class="row-main">
-                <div class="row-title">Model Context Protocol (MCP)</div>
+                <div class="row-title">内置 DeepSeek AI 助手</div>
                 <div class="row-sub">
-                  开启后可通过本地 Streamable HTTP 端点接入 Claude Code 或 Codex 查询状态、测速与管理配置。
+                  自备官方 DeepSeek API Key 与按需唤醒的伴生引擎，纯本机回环通讯、零外部端口暴露，闲置 5 分钟自动退出归零。
                 </div>
               </div>
             </div>
           </div>
 
-          <McpControl
-            enabled={app().status().mcp}
-            pending={app().pendingActions().has('toggleMcp')}
-            onToggle={(enabled) => { void app().handleToggleMcp(enabled) }}
+          <AiSettingsControl
+            ai={app().ai}
             showToast={app().showToast}
           />
         </div>

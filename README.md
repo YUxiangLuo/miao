@@ -12,7 +12,7 @@ Harbor 将定制 `sing-box` 内核、大陆/内网直连规则集与 SolidJS 2.0
 
 - **双粒度隔离与离线熔断**：既可按局域网 IP 分配整机指定出口（读取 DHCP 租约自动发现设备，单事务无漏流切换），也可开放多组独立 HTTP/SOCKS5 代理端口（`access_ports`）供同机多开浏览器或客户端隔离使用。绑定节点或其前置跳板不可用时，路由与 DNS 双层原位 `reject` 阻断，不回退公共代理池，国内与内网直连不受影响。
 - **多协议节点与链式中转（`detour`）**：支持 SOCKS5、Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria2、TUIC 八种协议与静态住宅前置跳板中转，内置订阅定时刷新、常用服务分流预设与实时连接监控。
-- **单文件部署与 AI 运维**：零外部运行依赖，开箱即用；提供原生 MCP（Streamable HTTP）端点，便于 AI Agent 查询状态、测速与管理配置。
+- **单文件部署与按需内置 AI 助手**：主程序维持纯净单文件零外部依赖；可在面板填入官方 DeepSeek API Key 并一键按需启用 `harbor-ai` 原生伴生引擎（`Bun 1.5 AoT` + `pi-durable`），纯本机 `127.0.0.1` 随机回环鉴权、闲置 5 分钟自动退出归零，并内置 `api.deepseek.com` 直连兜底规则支持断网排障救砖。
 
 ## 安装与启动
 
@@ -33,7 +33,7 @@ chmod +x ./harbor-linux-amd64 &&
 sudo ./harbor-linux-amd64
 ```
 
-浏览器访问 `http://<设备IP>:6161`（本机为 `http://localhost:6161`）完成向导配置。**面板和 MCP 无鉴权，Linux/OpenWrt 默认监听 `0.0.0.0`，只应允许可信网络访问。**
+浏览器访问 `http://<设备IP>:6161`（本机为 `http://localhost:6161`）完成向导配置。**面板无鉴权，Linux/OpenWrt 默认监听 `0.0.0.0`，只应允许可信局域网访问。**
 
 ### Windows 桌面版
 
@@ -56,7 +56,7 @@ Windows 本地打包桌面安装包（PowerShell / CMD 执行 `.\desktop\package
 
 | 类别 | 主题 | 入口 |
 | --- | --- | --- |
-| 使用与部署 | 命令行、配置文件、分流、设备/端口隔离、订阅与 MCP | [配置参考](docs/config.md) |
+| 使用与部署 | 命令行、配置文件、分流、设备/端口隔离、订阅与内置 AI 助手 | [配置参考](docs/config.md) |
 | 使用与部署 | 平台差异、下载校验、systemd / OpenWrt / Windows / PWA | [平台说明](docs/platforms.md) |
 | 开发与维护 | 构建、检查、CI/Release、本机生产实例与 Windows 打包 | [开发指南](docs/development.md) |
 | 开发与维护 | 前端架构与约束、定制 `sing-box` 内核维护 | [前端开发](frontend-rsbuild/README.md)、[内核维护](docs/kernel.md) |

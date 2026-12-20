@@ -8,6 +8,8 @@ import { SubDetailModal } from './SubDetailModal'
 import { ScheduleModal } from './ScheduleModal'
 import { VpsTasks } from './VpsTasks'
 import { CommandPalette, useCommandShortcut } from './CommandPalette'
+import { AiAssistantDrawer } from './AiAssistantDrawer'
+import { useAiShortcut } from '../hooks/useAiAssistant'
 import { buildTerminalRows, isSingleSeatRule } from '../domain/terminals'
 import { buildAccessPortRows } from '../domain/accessPorts'
 import { OverviewView } from '../views/OverviewView'
@@ -28,6 +30,7 @@ import {
   RouteIcon,
   SearchIcon,
   SettingsIcon,
+  SparklesIcon,
   SquareIcon,
   type IconProps,
 } from './icons'
@@ -40,18 +43,29 @@ function detectMobileViewport(): boolean {
   return Boolean(window.matchMedia?.('(max-width: 820px)')?.matches)
 }
 
+function detectDockedAiViewport(mobile: boolean): boolean {
+  if (mobile || typeof window === 'undefined') return false
+  return window.innerWidth >= 1120
+}
+
 export function AppShell(props: { app: AppController }) {
   const app = () => props.app
   const [cmdOpen, setCmdOpen] = createSignal(false)
   const [inspectingSub, setInspectingSub] = createSignal<SubStatus | null>(null)
   const [showScheduleModal, setShowScheduleModal] = createSignal(false)
   const [isMobile, setIsMobile] = createSignal(detectMobileViewport())
+  const [isDockedAi, setIsDockedAi] = createSignal(detectDockedAiViewport(detectMobileViewport()))
 
   useCommandShortcut(() => setCmdOpen((prev) => !prev))
+  useAiShortcut(() => app().ai.toggleDrawer())
 
   onSettled(() => {
     if (typeof window === 'undefined') return
-    const syncViewport = () => setIsMobile(detectMobileViewport())
+    const syncViewport = () => {
+      const mobile = detectMobileViewport()
+      setIsMobile(mobile)
+      setIsDockedAi(detectDockedAiViewport(mobile))
+    }
     window.addEventListener('resize', syncViewport)
     const mql = window.matchMedia?.('(max-width: 820px)')
     mql?.addEventListener?.('change', syncViewport)
@@ -204,6 +218,18 @@ export function AppShell(props: { app: AppController }) {
                 检查节点源
               </Button>
             </Show>
+            <Button
+              tone="ghost"
+              size="sm"
+              icon={<SparklesIcon size={13} />}
+              onClick={() => {
+                void app().ai.triggerPrompt(
+                  `当前有 ${routingAlertCount()} 项设备、独立端口或规则所绑定的节点不可用并触发了防回退阻断，请帮我定位具体失效项并给出修复建议。`,
+                )
+              }}
+            >
+              AI 排查
+            </Button>
           </div>
         </div>
       </Show>
@@ -214,13 +240,28 @@ export function AppShell(props: { app: AppController }) {
             <span class="status-dot amber" aria-hidden="true" />
             <span>{app().status().warnings.map((w) => w.message).join('；')}</span>
           </div>
+          <div class="circuit-banner-actions">
+            <Button
+              tone="secondary"
+              size="sm"
+              icon={<SparklesIcon size={13} />}
+              onClick={() => {
+                const summary = app().status().warnings.map((w) => w.message).join('；')
+                void app().ai.triggerPrompt(
+                  `当前 Harbor 运行出现告警：${summary}。请帮我排查原因并修复。`,
+                )
+              }}
+            >
+              AI 排查
+            </Button>
+          </div>
         </div>
       </Show>
     </>
   )
 
   return (
-    <div class="app-layout">
+    <div class={['app-layout', { 'has-ai-docked': isDockedAi() && app().ai.drawerOpen() }]}>
       {/* Desktop Left Sidebar */}
       <Show when={!isMobile()}>
         <aside class="app-sidebar" aria-label="侧边栏">
@@ -291,8 +332,30 @@ export function AppShell(props: { app: AppController }) {
             </nav>
           </div>
 
-          {/* Minimal Single-Line Global Status Indicator (clicks return to Overview) */}
+          {/* AI Copilot Trigger & Minimal Single-Line Global Status Indicator */}
           <div class="sidebar-footer">
+            <button
+              type="button"
+              data-motion="tactile"
+              class={['sidebar-ai-btn', { active: app().ai.drawerOpen() }]}
+              aria-pressed={app().ai.drawerOpen() ? 'true' : 'false'}
+              aria-label="AI 助手"
+              title="打开或收起内置 AI 助手 (⌘J)"
+              onClick={() => app().ai.toggleDrawer()}
+            >
+              <span class="sidebar-ai-main">
+                <SparklesIcon size={15} />
+                <span>AI 助手</span>
+                <Show when={app().ai.isBusy()}>
+                  <span class="status-dot cobalt pulse" aria-hidden="true" />
+                </Show>
+                <Show when={!app().ai.isBusy() && app().ai.pendingApproval()}>
+                  <span class="status-dot amber pulse" aria-hidden="true" />
+                </Show>
+              </span>
+              <span class="kbd-chip">⌘J</span>
+            </button>
+
             <button
               type="button"
               data-motion={app().activeNav() === 'overview' ? undefined : 'tactile'}
@@ -374,6 +437,20 @@ export function AppShell(props: { app: AppController }) {
               </Show>
               <button
                 type="button"
+                class={['icon-button', 'mobile-topbar-icon-btn', 'mobile-ai-trigger', { active: app().ai.drawerOpen() }]}
+                aria-label="打开 AI 助手"
+                onClick={() => app().ai.toggleDrawer()}
+              >
+                <SparklesIcon size={17} />
+                <Show when={app().ai.isBusy() || app().ai.pendingApproval()}>
+                  <span
+                    class={['mobile-ai-dot', 'status-dot', app().ai.pendingApproval() ? 'amber' : 'cobalt', 'pulse']}
+                    aria-hidden="true"
+                  />
+                </Show>
+              </button>
+              <button
+                type="button"
                 class="icon-button mobile-topbar-icon-btn"
                 aria-label="打开命令面板"
                 onClick={() => setCmdOpen(true)}
@@ -416,6 +493,12 @@ export function AppShell(props: { app: AppController }) {
           </Switch>
         </div>
       </main>
+
+      <AiAssistantDrawer
+        ai={app().ai}
+        isDocked={isDockedAi()}
+        showToast={app().showToast}
+      />
 
       {/* Mobile Bottom Navigation (5 Items) */}
       <Show when={isMobile()}>

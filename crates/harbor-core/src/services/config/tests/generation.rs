@@ -21,7 +21,6 @@ fn collect_manual_outbounds_ignores_invalid_json_nodes() {
             ],
             custom_rules: vec![],
             route_mode: Default::default(),
-                mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),
@@ -47,7 +46,6 @@ fn collect_manual_outbounds_preserves_hysteria2_without_default_bandwidth() {
             ],
             custom_rules: vec![],
             route_mode: Default::default(),
-                mcp: false,
             node_select: Default::default(),
             max_multiplier: None,
             disabled_nodes: Default::default(),
@@ -143,7 +141,6 @@ fn build_sing_box_config_blocks_rules_with_missing_node() {
             r#"{"process_name":"curl","action":"route","outbound":"manual-a"}"#.to_string(),
         ],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -213,7 +210,10 @@ fn blocked_dns_rules_do_not_broaden_connection_only_matchers() {
     }
     assert_eq!(
         built["dns"]["rules"],
-        json!([{"rule_set":["chinasite"],"action":"route","server":"local"}])
+        json!([
+            {"rule_set":["chinasite"],"action":"route","server":"local"},
+            {"domain":["api.deepseek.com"],"action":"route","server":"local"}
+        ])
     );
 }
 
@@ -268,7 +268,6 @@ fn build_sing_box_config_merges_nodes_and_valid_custom_rules() {
             "not-json".to_string(),
         ],
         route_mode: Default::default(),
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -311,17 +310,20 @@ fn build_sing_box_config_merges_nodes_and_valid_custom_rules() {
     assert_eq!(all_outbounds[3]["tag"], "sub-a");
 
     let rules = built["route"]["rules"].as_array().unwrap();
-    assert_eq!(rules.len(), 6);
+    assert_eq!(rules.len(), 7);
     assert_eq!(rules[0]["action"], "sniff");
     assert_eq!(rules[1]["action"], "hijack-dns");
     assert_eq!(rules[2]["ip_is_private"], true);
     assert_eq!(rules[5]["domain_suffix"][0], "example.com");
+    assert_eq!(rules[6]["domain"], json!(["api.deepseek.com"]));
 
     let dns_rules = built["dns"]["rules"].as_array().unwrap();
-    assert_eq!(dns_rules.len(), 2);
+    assert_eq!(dns_rules.len(), 3);
     assert_eq!(dns_rules[0]["rule_set"], json!(["chinasite"]));
     assert_eq!(dns_rules[1]["domain_suffix"], json!(["example.com"]));
     assert_eq!(dns_rules[1]["server"], "cfdns");
+    assert_eq!(dns_rules[2]["domain"], json!(["api.deepseek.com"]));
+    assert_eq!(dns_rules[2]["server"], "local");
 }
 
 #[test]
@@ -360,7 +362,8 @@ fn source_ip_bindings_preserve_domestic_bypass_and_use_each_nodes_dns() {
             {"rule_set":["chinaip"], "action":"route", "outbound":"direct"},
             {"source_ip_cidr":"192.168.50.101/32", "action":"route", "outbound":"employee-a"},
             {"source_ip_cidr":"192.168.50.102/32", "action":"route", "outbound":"employee-b"},
-            {"source_ip_cidr":"192.168.50.103/32", "action":"reject"}
+            {"source_ip_cidr":"192.168.50.103/32", "action":"reject"},
+            {"domain":["api.deepseek.com"], "action":"route", "outbound":"direct"}
         ])
     );
     assert_eq!(built["route"]["final"], "proxy");
@@ -371,7 +374,8 @@ fn source_ip_bindings_preserve_domestic_bypass_and_use_each_nodes_dns() {
             {"rule_set":["chinasite"], "action":"route", "server":"local"},
             {"source_ip_cidr":"192.168.50.101/32", "action":"route", "server":"custom-node-dns:employee-a"},
             {"source_ip_cidr":"192.168.50.102/32", "action":"route", "server":"custom-node-dns:employee-b"},
-            {"source_ip_cidr":"192.168.50.103/32", "action":"reject"}
+            {"source_ip_cidr":"192.168.50.103/32", "action":"reject"},
+            {"domain":["api.deepseek.com"], "action":"route", "server":"local"}
         ])
     );
     for (server, outbound) in [
@@ -432,7 +436,6 @@ fn build_sing_box_config_global_mode_removes_split_rules() {
             r#"{"domain_suffix":["example.com"],"action":"route","outbound":"direct"}"#.to_string(),
         ],
         route_mode: RouteMode::Global,
-        mcp: false,
         node_select: Default::default(),
         max_multiplier: None,
         disabled_nodes: Default::default(),
@@ -457,19 +460,23 @@ fn build_sing_box_config_global_mode_removes_split_rules() {
     .unwrap();
 
     let rules = built["route"]["rules"].as_array().unwrap();
-    // 内置分流规则被裁掉,但自定义规则在全局模式下仍然生效
-    assert_eq!(rules.len(), 3);
+    // 内置分流规则被裁掉，但自定义规则与 AI 救砖直连引导在全局模式下仍然生效
+    assert_eq!(rules.len(), 4);
     assert_eq!(rules[0]["action"], "sniff");
     assert_eq!(rules[1]["action"], "hijack-dns");
     assert_eq!(rules[2]["domain_suffix"], json!(["example.com"]));
     assert_eq!(rules[2]["outbound"], "direct");
+    assert_eq!(rules[3]["domain"], json!(["api.deepseek.com"]));
+    assert_eq!(rules[3]["outbound"], "direct");
     assert!(rules[..2].iter().all(|rule| rule.get("outbound").is_none()));
 
     let dns_rules = built["dns"]["rules"].as_array().unwrap();
-    // 全局模式只移除内置中国分流；自定义直连规则的 DNS 策略仍保留。
-    assert_eq!(dns_rules.len(), 1);
+    // 全局模式只移除内置中国分流；自定义直连规则与 AI 引导域名的 DNS 策略仍保留。
+    assert_eq!(dns_rules.len(), 2);
     assert_eq!(dns_rules[0]["domain_suffix"], json!(["example.com"]));
     assert_eq!(dns_rules[0]["server"], "local");
+    assert_eq!(dns_rules[1]["domain"], json!(["api.deepseek.com"]));
+    assert_eq!(dns_rules[1]["server"], "local");
     assert_eq!(built["route"]["final"], "proxy");
 }
 
@@ -517,7 +524,7 @@ fn build_sing_box_config_mirrors_safe_custom_rules_to_dns() {
     assert_eq!(node_servers[0]["detour"], "manual-a");
 
     let dns_rules = built["dns"]["rules"].as_array().unwrap();
-    assert_eq!(dns_rules.len(), 4);
+    assert_eq!(dns_rules.len(), 5);
     assert_eq!(dns_rules[0]["rule_set"], json!(["chinasite"]));
     assert_eq!(dns_rules[1]["domain_keyword"], "openai");
     assert_eq!(dns_rules[1]["server"], "custom-node-dns:manual-a");
@@ -525,5 +532,7 @@ fn build_sing_box_config_mirrors_safe_custom_rules_to_dns() {
     assert_eq!(dns_rules[2]["server"], "custom-node-dns:manual-a");
     assert_eq!(dns_rules[3]["process_name"], "curl");
     assert_eq!(dns_rules[3]["server"], "local");
+    assert_eq!(dns_rules[4]["domain"], json!(["api.deepseek.com"]));
+    assert_eq!(dns_rules[4]["server"], "local");
     assert!(dns_rules.iter().all(|rule| rule.get("port").is_none()));
 }
