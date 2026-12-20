@@ -13,21 +13,21 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@solidjs/web": "^2.0.3",
-    "solid-js": "^2.0.3"
+    "@solidjs/web": "^2.0.5",
+    "solid-js": "^2.0.5"
   },
   "devDependencies": {
-    "@rsbuild/core": "^2.1.13",
-    "@rsbuild/plugin-solid": "^2.1.0",
-    "@rslint/core": "^0.6.5",
-    "@rstest/adapter-rsbuild": "^0.11.6",
-    "@rstest/core": "^0.11.6",
+    "@rsbuild/core": "^2.3.10",
+    "@rsbuild/plugin-solid": "^2.1.1",
+    "@rslint/core": "^0.11.1",
+    "@rstest/adapter-rsbuild": "^0.12.6",
+    "@rstest/core": "^0.12.6",
     "@solidjs/testing-library": "1.0.0-rc.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^7.0.0",
-    "@testing-library/user-event": "^14.6.5",
-    "@types/node": "^24.13.3",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/node": "^24.19.5",
     "jsdom": "^29.1.1",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
