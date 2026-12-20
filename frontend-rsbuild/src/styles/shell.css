@@ -106,14 +106,10 @@ html[data-desktop-shell="frameless"] .modal-card.drawer-panel {
   html[data-desktop-shell="frameless"] .app-layout.has-ai-docked .page-header {
     padding-right: 0;
   }
-
-  html[data-desktop-shell="frameless"] .ai-drawer.is-docked .ai-drawer-header {
-    padding-right: 136px;
-  }
 }
 
-html[data-desktop-shell="frameless"] .ai-drawer.is-overlay .ai-drawer-header {
-  padding-top: 38px;
+html[data-desktop-shell="frameless"] .ai-drawer .ai-drawer-header {
+  padding-right: 136px;
 }
 
 .app-layout {

@@ -462,11 +462,12 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
     if (!ai().isReadyToChat()) {
       return { label: '待启用', dot: 'muted', tone: 'idle' }
     }
-    if (ai().aiStatus().process_running) {
-      return { label: '引擎就绪', dot: 'emerald', tone: 'ready' }
-    }
-    return { label: '按需休眠', dot: 'muted', tone: 'idle' }
+    return null
   })
+
+  const hasClearableHistory = createMemo(
+    () => ai().session().messages.length > 0 || Boolean(ai().pendingApproval()),
+  )
 
   return (
     <Show when={ai().drawerOpen()}>
@@ -487,42 +488,25 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
       >
         <header class="ai-drawer-header" data-tauri-drag-region="true">
           <div class="ai-drawer-title-group">
-            <span class="ai-drawer-icon" aria-hidden="true">
-              <SparklesIcon size={15} />
-            </span>
-            <h2 class="ai-drawer-title">AI 助手</h2>
-            <span class={['ai-runtime-chip', runtimeBadge().tone]}>
-              <span class={['status-dot', runtimeBadge().dot]} aria-hidden="true" />
-              <span>{runtimeBadge().label}</span>
-            </span>
-          </div>
-
-          <div class="ai-drawer-header-actions" data-tauri-drag-region="false">
-            <Show when={ai().isReadyToChat()}>
-              <button
-                type="button"
-                class="icon-button"
-                aria-label="清空对话"
-                title="清空对话记录"
-                disabled={
-                  (ai().session().messages.length === 0 && !ai().pendingApproval())
-                  || ai().isBusy()
-                  || ai().clearing()
-                }
-                onClick={() => { void ai().clearSession() }}
-              >
-                <Trash2Icon size={15} />
-              </button>
-            </Show>
             <button
               type="button"
-              class="icon-button"
+              class="icon-button ai-drawer-collapse-btn"
+              data-tauri-drag-region="false"
               aria-label="收起 AI 助手"
-              title="收起 AI 助手 (⌘J)"
+              title="收起 AI 助手 (Ctrl+J)"
               onClick={() => ai().closeDrawer()}
             >
-              {props.isDocked ? <PanelRightCloseIcon size={16} /> : <XIcon size={16} />}
+              <PanelRightCloseIcon size={16} />
             </button>
+            <h2 class="ai-drawer-title">AI 助手</h2>
+            <Show when={runtimeBadge()}>
+              {(badge) => (
+                <span class={['ai-runtime-chip', badge().tone]}>
+                  <span class={['status-dot', badge().dot]} aria-hidden="true" />
+                  <span>{badge().label}</span>
+                </span>
+              )}
+            </Show>
           </div>
         </header>
 
@@ -868,18 +852,34 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
               onKeyDown={handleComposerKeyDown}
             />
             <div class="ai-composer-bar">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={ai().thinkingEnabled() ? 'true' : 'false'}
-                aria-label="深度思考"
-                title="开启后切换至 deepseek-reasoner 深度推理模型"
-                class={['ai-thinking-toggle', { active: ai().thinkingEnabled() }]}
-                onClick={() => ai().toggleThinking()}
-              >
-                <BrainIcon size={13} />
-                <span>深度思考</span>
-              </button>
+              <div class="ai-composer-tools">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={ai().thinkingEnabled() ? 'true' : 'false'}
+                  aria-label="深度思考"
+                  title="开启后切换至 deepseek-reasoner 深度推理模型"
+                  class={['ai-thinking-toggle', { active: ai().thinkingEnabled() }]}
+                  onClick={() => ai().toggleThinking()}
+                >
+                  <BrainIcon size={13} />
+                  <span>深度思考</span>
+                </button>
+
+                <Show when={hasClearableHistory()}>
+                  <button
+                    type="button"
+                    class="ai-clear-pill"
+                    aria-label="清空对话"
+                    title="清空当前对话记录"
+                    disabled={ai().isBusy() || ai().clearing()}
+                    onClick={() => { void ai().clearSession() }}
+                  >
+                    <Trash2Icon size={13} />
+                    <span>清空</span>
+                  </button>
+                </Show>
+              </div>
 
               <div class="ai-composer-actions">
                 <Show

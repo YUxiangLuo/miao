@@ -184,8 +184,11 @@ describe('Built-in AI Copilot Drawer & Lifecycle Integration', () => {
     })
     await user.click(within(drawer).getByRole('button', { name: '一键下载并启用引擎' }))
 
-    // Drawer smoothly transitions into continuous conversation view
+    // Drawer smoothly transitions into continuous conversation view with clean Top-Right Sanctuary header
     expect(await within(drawer).findByText('Harbor 智能网络助手')).toBeInTheDocument()
+    expect(drawer.querySelector('.ai-drawer-header-actions')).toBeNull()
+    expect(within(drawer).queryByText('引擎就绪')).toBeNull()
+    expect(within(drawer).queryByRole('button', { name: '清空对话' })).toBeNull()
   })
 
   it('supports alert-banner AI diagnosis, DeepSeek thinking trace, L3 destructive approval card, live workspace sync, and clear session', async () => {
@@ -399,8 +402,9 @@ describe('Built-in AI Copilot Drawer & Lifecycle Integration', () => {
 
     expect(await within(drawer).findByText('已按您的确认停止代理服务。')).toBeInTheDocument()
 
-    // Clear continuous session
+    // Clear continuous session via bottom composer clear pill -> disappears once empty
     await user.click(within(drawer).getByRole('button', { name: '清空对话' }))
     expect(await within(drawer).findByText('Harbor 智能网络助手')).toBeInTheDocument()
+    expect(within(drawer).queryByRole('button', { name: '清空对话' })).toBeNull()
   })
 })
