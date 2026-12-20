@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, createUniqueId } from 'solid-js'
+import { For, Show, createMemo, createUniqueId } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { ICON } from '../tokens'
 import { Button } from '../components/ui'
@@ -6,13 +6,12 @@ import { ConnectivityCheck } from '../components/ConnectivityCheck'
 import { SelectPopover, cleanNodeDisplay, type SelectOption } from '../components/SelectPopover'
 import { SiteMark } from '../components/connectionUi'
 import {
+  filterConnectionsByPath,
   groupConnections,
   groupSpeed,
-  isDirectOutbound,
-  pathCountsForConnections,
 } from '../components/connectionFilters'
 import { buildTerminalRows, isSingleSeatRule, terminalModeLabel } from '../domain/terminals'
-import { buildAccessPortRows } from '../domain/accessPorts'
+import { buildAccessPortRows, connectionAccessPortId } from '../domain/accessPorts'
 import { classifyProxyRegion } from '../proxyRegions'
 import {
   STRATEGY_OPTIONS,
@@ -22,12 +21,13 @@ import {
 import {
   formatBytes,
   formatDelay,
-  formatDelayTime,
   formatSpeed,
   formatUptime,
   getDelayTone,
 } from '../utils'
+import type { RoutingTabKey } from '../hooks/useAppData'
 import type { NodeSelect, RouteMode } from '../types/api'
+import type { ConnectionGroup } from '../types/clash'
 import { MAX_TRAFFIC_HISTORY, type TrafficSample } from '../hooks/useClash'
 import type { useAppController } from '../hooks/useAppController'
 import {
@@ -51,7 +51,7 @@ export interface OverviewViewProps {
 }
 
 const CHART_WIDTH = 600
-const CHART_HEIGHT = 84
+const CHART_HEIGHT = 80
 const CHART_TOP = 8
 const CHART_BOTTOM = 6
 
@@ -118,12 +118,24 @@ export function buildTrafficChartGeometry(
   }
 }
 
-type ActivityScope = 'targets' | 'devices'
+interface IsolationHighlightRow {
+  key: string
+  kind: 'port' | 'device'
+  tab: RoutingTabKey
+  title: string
+  sub: string
+  chipLabel: string
+  chipTone: 'proxy' | 'warning' | 'danger'
+  downSpeed: number
+  upSpeed: number
+  connectionCount: number
+  blocked: boolean
+  priority: number
+}
 
 export function OverviewView(props: OverviewViewProps): JSX.Element {
   const app = () => props.app
   const downGradId = createUniqueId()
-  const [activityScope, setActivityScope] = createSignal<ActivityScope>('targets')
 
   const statusTone = createMemo(() => {
     if (app().status().ready) return 'emerald pulse'
@@ -169,7 +181,6 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
     const proto = compactProtocolLabel(app().nodeProtocols()[raw])
     const mult = extractNodeMultiplier(raw)
     const delay = app().delays()[raw]
-    const measuredAt = app().delayMeasuredAt()[raw]
     const tone = getDelayTone(delay)
     const testing = Boolean(app().testingNodes()[raw])
     return {
@@ -179,84 +190,199 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
       proto,
       mult,
       delay,
-      measuredAt,
       tone,
       testing,
     }
   })
 
-  const connections = createMemo(() => app().connectionsInfo().connections)
-  const pathCounts = createMemo(() => pathCountsForConnections(connections()))
-  const proxyRatio = createMemo(() => {
-    const total = pathCounts().all
-    if (total <= 0) return 0
-    return Math.round((pathCounts().proxy / total) * 100)
-  })
+  // Overview strictly ignores direct traffic across all counts, lists, and device/port metrics.
+  const proxyConnections = createMemo(() => (
+    app().status().ready
+      ? filterConnectionsByPath(app().connectionsInfo().connections, 'proxy')
+      : []
+  ))
 
-  const topDomains = createMemo(() => {
-    const groups = groupConnections(connections())
-    return [...groups]
+  const proxyDomainGroups = createMemo(() => groupConnections(proxyConnections()))
+
+  const topProxyDomains = createMemo(() => (
+    [...proxyDomainGroups()]
       .sort(
         (a, b) =>
           groupSpeed(b) - groupSpeed(a)
           || (b.download + b.upload) - (a.download + a.upload)
           || a.domain.localeCompare(b.domain),
       )
-      .slice(0, 4)
-  })
+      .slice(0, 5)
+  ))
 
   const chart = createMemo(() => buildTrafficChartGeometry(app().trafficHistory()))
 
   const terminalRows = createMemo(() => buildTerminalRows({
     terminals: app().terminals(),
     rules: app().rules(),
-    connections: connections(),
+    connections: proxyConnections(),
   }))
-
-  const topDevices = createMemo(() => (
-    [...terminalRows()]
-      .filter((row) => row.online || row.connectionCount > 0 || row.failClosed)
-      .sort(
-        (a, b) =>
-          (b.downloadSpeed + b.uploadSpeed) - (a.downloadSpeed + a.uploadSpeed)
-          || b.connectionCount - a.connectionCount
-          || a.displayName.localeCompare(b.displayName),
-      )
-      .slice(0, 4)
-  ))
-
-  const effectiveActivityScope = createMemo<ActivityScope>(() => (
-    activityScope() === 'devices' && terminalRows().length > 0 ? 'devices' : 'targets'
-  ))
 
   const accessPortRows = createMemo(() => buildAccessPortRows({
     accessPorts: app().accessPorts(),
     nodes: app().nodes(),
-    connections: connections(),
+    connections: proxyConnections(),
   }))
 
-  const generalRules = createMemo(() => app().rules().filter((r) => !isSingleSeatRule(r)))
+  const seatLabelByIp = createMemo(() => {
+    const map = new Map<string, string>()
+    for (const row of terminalRows()) {
+      if (row.displayName && row.displayName !== row.ip) {
+        map.set(row.ip, row.displayName)
+      }
+    }
+    return map
+  })
 
-  const onlineDevices = createMemo(() => terminalRows().filter((r) => r.online).length)
-  const failClosedSeats = createMemo(() => terminalRows().filter((r) => r.failClosed).length)
-  const failClosedPorts = createMemo(() => accessPortRows().filter((r) => r.blocked).length)
+  const portLabelById = createMemo(() => {
+    const map = new Map<string, string>()
+    for (const row of accessPortRows()) {
+      map.set(row.id, `${row.name} :${row.port}`)
+    }
+    return map
+  })
+
+  const describeProxyGroupSub = (group: ConnectionGroup): string => {
+    const parts: string[] = []
+    if (group.count > 1) parts.push(`${group.count} 条连接`)
+
+    let sourceTag = ''
+    for (const conn of group.connections) {
+      const portId = connectionAccessPortId(conn)
+      if (portId) {
+        sourceTag = portLabelById().get(portId) || ''
+        if (sourceTag) break
+      }
+      const srcIp = conn.metadata?.sourceIP?.trim()
+      if (srcIp && seatLabelByIp().has(srcIp)) {
+        sourceTag = seatLabelByIp().get(srcIp)!
+        break
+      }
+    }
+
+    if (sourceTag) {
+      parts.push(sourceTag)
+    } else if (group.ruleLabel && group.ruleLabel !== '-') {
+      parts.push(group.ruleLabel)
+    }
+    return parts.join(' · ') || '默认代理'
+  }
+
+  const generalRules = createMemo(() => app().rules().filter((r) => !isSingleSeatRule(r)))
   const skippedRules = createMemo(() => generalRules().filter((r) => r.skipped).length)
   const failedSubs = createMemo(() => app().subs().filter((s) => s.state === 'failed').length)
+  const refreshingSubs = createMemo(() => app().subs().filter((s) => s.state === 'refreshing').length)
   const brokenDetours = createMemo(() => {
     const known = new Set(app().ruleNodeNames())
     return app().nodes().filter((n) => Boolean(n.detour) && !known.has(n.detour!)).length
   })
   const sourceAlertCount = createMemo(() => failedSubs() + brokenDetours())
 
-  const currentVersion = createMemo(() => {
-    const raw = app().versionInfo().current
-    return raw ? `v${raw.replace(/^v/, '')}` : ''
+  const sourceSummarySub = createMemo(() => {
+    if (sourceAlertCount() > 0) {
+      const alerts: string[] = []
+      if (failedSubs() > 0) alerts.push(`${failedSubs()} 个订阅拉取失败`)
+      if (brokenDetours() > 0) alerts.push(`${brokenDetours()} 条前置跳板缺失`)
+      return alerts.join(' · ')
+    }
+    if (refreshingSubs() > 0) {
+      return `正在刷新订阅 (${refreshingSubs()}/${app().subs().length})…`
+    }
+    const parts: string[] = []
+    if (app().subs().length > 0) parts.push(`${app().subs().length} 个订阅`)
+    if (app().nodes().length > 0) parts.push(`${app().nodes().length} 个手动节点`)
+    const pool = candidateCount()
+    if (pool > 0) parts.push(`${pool} 个可用节点`)
+    return parts.join(' · ') || '尚未添加订阅或节点'
   })
 
-  const downSpeed = () => app().traffic().down ?? 0
-  const upSpeed = () => app().traffic().up ?? 0
-  const downloadTotal = () => Number(app().connectionsInfo().downloadTotal) || 0
-  const uploadTotal = () => Number(app().connectionsInfo().uploadTotal) || 0
+  const isolationHighlights = createMemo<IsolationHighlightRow[]>(() => {
+    const items: IsolationHighlightRow[] = []
+
+    for (const port of accessPortRows()) {
+      items.push({
+        key: `port:${port.id}`,
+        kind: 'port',
+        tab: 'ports',
+        title: port.name,
+        sub: `:${port.port}${port.connectionCount > 0 ? ` · ${port.connectionCount} 条代理连接` : ' · 独立端口'}`,
+        chipLabel: port.blocked ? '已阻断' : cleanNodeDisplay(port.outbound).name,
+        chipTone: port.blocked ? 'danger' : 'proxy',
+        downSpeed: port.downloadSpeed,
+        upSpeed: port.uploadSpeed,
+        connectionCount: port.connectionCount,
+        blocked: port.blocked,
+        priority: port.blocked ? 3 : 2,
+      })
+    }
+
+    for (const seat of terminalRows()) {
+      // Skip pure-direct LAN seats on Overview; only surface isolated, blocked,
+      // saved, or currently proxy-active LAN devices.
+      if (seat.mode === 'direct') continue
+      const isDedicatedOrBlocked = seat.failClosed || seat.mode === 'dedicated' || seat.mode === 'block_overseas'
+      if (!isDedicatedOrBlocked && seat.connectionCount === 0 && !seat.hasSavedProfile) continue
+
+      const chipLabel = seat.failClosed
+        ? '已阻断'
+        : seat.mode === 'dedicated' && seat.target
+          ? cleanNodeDisplay(seat.target).name
+          : terminalModeLabel(seat.mode)
+
+      const chipTone: IsolationHighlightRow['chipTone'] = seat.failClosed
+        ? 'danger'
+        : seat.mode === 'block_overseas'
+          ? 'warning'
+          : 'proxy'
+
+      const subParts: string[] = []
+      if (seat.displayName !== seat.ip) subParts.push(seat.ip)
+      if (seat.connectionCount > 0) subParts.push(`${seat.connectionCount} 条代理连接`)
+      else if (subParts.length === 0) subParts.push('局域网设备')
+
+      items.push({
+        key: `seat:${seat.ip}`,
+        kind: 'device',
+        tab: 'devices',
+        title: seat.displayName,
+        sub: subParts.join(' · '),
+        chipLabel,
+        chipTone,
+        downSpeed: seat.downloadSpeed,
+        upSpeed: seat.uploadSpeed,
+        connectionCount: seat.connectionCount,
+        blocked: seat.failClosed,
+        priority: seat.failClosed ? 3 : isDedicatedOrBlocked ? 2 : 1,
+      })
+    }
+
+    return items
+      .sort(
+        (a, b) =>
+          Number(b.blocked) - Number(a.blocked)
+          || (b.downSpeed + b.upSpeed) - (a.downSpeed + a.upSpeed)
+          || b.connectionCount - a.connectionCount
+          || b.priority - a.priority
+          || a.title.localeCompare(b.title),
+      )
+      .slice(0, 3)
+  })
+
+  const totalIsolatedCount = createMemo(() => (
+    accessPortRows().length
+    + terminalRows().filter((r) => r.mode !== 'direct').length
+  ))
+
+  const downSpeed = () => (app().status().ready ? (app().traffic().down ?? 0) : 0)
+  const upSpeed = () => (app().status().ready ? (app().traffic().up ?? 0) : 0)
+  const proxyDownloadTotal = () => (app().status().ready ? (app().traffic().downTotal ?? 0) : 0)
+  const proxyUploadTotal = () => (app().status().ready ? (app().traffic().upTotal ?? 0) : 0)
+  const activeProxyCount = () => proxyConnections().length
 
   return (
     <>
@@ -268,7 +394,7 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
 
       {props.banners}
 
-      {/* Row 1: Primary Control Pair (Engine & Route Mode + Active Default Exit) */}
+      {/* Tier 1: Streamlined Control & Default Exit Pair (Clean Flat Surfaces) */}
       <div class="overview-hero-grid">
         <section class="surface-box overview-panel overview-engine-card" aria-label="运行控制与分流模式">
           <div class="overview-panel-head">
@@ -280,49 +406,44 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
                   {formatUptime(app().status().uptime_secs)}
                 </span>
               </Show>
-              <Show when={app().status().ready && app().status().pid != null}>
-                <span class="overview-engine-meta mono">PID {app().status().pid}</span>
-              </Show>
             </div>
 
-            <Show
-              when={app().status().running || app().status().ready}
-              fallback={
-                <Button
-                  tone="primary"
-                  size="sm"
-                  icon={<PlayIcon size={ICON.xs} />}
-                  disabled={app().status().initializing}
-                  loading={app().pendingActions().has('startService') || app().status().initializing}
-                  onClick={() => { void app().handleStartService() }}
-                >
-                  启动服务
-                </Button>
-              }
-            >
-              <Button
-                tone="secondary"
-                size="sm"
-                class="overview-stop-btn"
-                icon={<SquareIcon size={11} />}
-                loading={app().pendingActions().has('stopService')}
-                onClick={() => app().handleOpenStopServiceConfirm()}
+            <div class="overview-engine-actions">
+              <ConnectivityCheck
+                status={app().status()}
+                backendUnreachable={app().backendUnreachable()}
+              />
+
+              <Show
+                when={app().status().running || app().status().ready}
+                fallback={
+                  <Button
+                    tone="primary"
+                    size="sm"
+                    icon={<PlayIcon size={ICON.xs} />}
+                    disabled={app().status().initializing}
+                    loading={app().pendingActions().has('startService') || app().status().initializing}
+                    onClick={() => { void app().handleStartService() }}
+                  >
+                    启动服务
+                  </Button>
+                }
               >
-                停止
-              </Button>
-            </Show>
+                <Button
+                  tone="secondary"
+                  size="sm"
+                  class="overview-stop-btn"
+                  icon={<SquareIcon size={11} />}
+                  loading={app().pendingActions().has('stopService')}
+                  onClick={() => app().handleOpenStopServiceConfirm()}
+                >
+                  停止
+                </Button>
+              </Show>
+            </div>
           </div>
 
           <div class="overview-mode-block">
-            <div class="overview-mode-head">
-              <span class="overview-field-label">分流模式</span>
-              <span class="overview-mode-hint">
-                {routeMode() === 'global'
-                  ? '关闭内置内网与国内直连分流，仅保留自定义规则与独立端口，其余经默认出口转发'
-                  : '按设备策略、自定义规则与国内直连智能分流'}
-              </span>
-            </div>
-
             <div class="seg-rail full overview-mode-rail" role="group" aria-label="分流模式切换">
               <button
                 type="button"
@@ -349,26 +470,12 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
                 全局代理
               </button>
             </div>
-          </div>
 
-          <div class="overview-panel-foot">
-            <ConnectivityCheck
-              status={app().status()}
-              backendUnreachable={app().backendUnreachable()}
-            />
-
-            <button
-              type="button"
-              class="overview-inline-status"
-              onClick={() => app().setActiveNav('settings')}
-              title="前往系统设置管理 MCP 端点"
-            >
-              <span
-                class={['status-dot', app().status().mcp ? 'emerald' : 'muted']}
-                aria-hidden="true"
-              />
-              <span>MCP {app().status().mcp ? '已开启' : '未开启'}</span>
-            </button>
+            <p class="overview-mode-caption">
+              {routeMode() === 'global'
+                ? '关闭内置国内直连分流，保留自定义规则与独立端口，其余流量经默认出口转发'
+                : '国内与内网直连，其余流量按设备专席、自定义规则与默认出口智能分流'}
+            </p>
           </div>
         </section>
 
@@ -376,10 +483,8 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
           <div class="overview-panel-head">
             <div class="overview-exit-heading">
               <h2 class="surface-title">默认出口</h2>
-              <Show when={app().status().ready}>
-                <span class="mono-tag">
-                  {requestedSelect() === 'manual' ? '手动' : '自动优选'}
-                </span>
+              <Show when={candidateCount() > 0}>
+                <span class="overview-pool-count num">{candidateCount()} 个候选</span>
               </Show>
             </div>
 
@@ -414,20 +519,11 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
                         {(code) => <span class="region-pill">{code()}</span>}
                       </Show>
                       <span class="overview-exit-name" title={exit().name}>{exit().name}</span>
-                    </div>
-                    <div class="overview-exit-sub">
                       <Show when={exit().proto}>
                         {(proto) => <span class="proto-badge">{proto()}</span>}
                       </Show>
                       <Show when={exit().mult}>
                         {(mult) => <span class="node-meta-mult">{mult()}</span>}
-                      </Show>
-                      <Show when={exit().measuredAt}>
-                        {(ts) => (
-                          <span class="overview-exit-time">
-                            {formatDelayTime(ts())}
-                          </span>
-                        )}
                       </Show>
                     </div>
                   </div>
@@ -479,7 +575,7 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
             </Show>
           </div>
 
-          <div class="overview-panel-foot overview-exit-foot">
+          <div class="overview-exit-controls">
             <div class="workbench-group tight">
               <SelectPopover
                 ariaLabel="选路方式"
@@ -509,19 +605,15 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
                 />
               </Show>
             </div>
-
-            <Show when={candidateCount() > 0}>
-              <span class="overview-pool-count num">{candidateCount()} 个候选节点</span>
-            </Show>
           </div>
         </section>
       </div>
 
-      {/* Row 2: Live Throughput KPI Strip & 60s Dual-Channel Waveform */}
-      <section class="surface-box overview-traffic-card" aria-label="实时流量与连接">
-        <div class="overview-kpi-grid" role="group" aria-label="实时速率">
+      {/* Tier 2: Pure-Proxy Live Throughput & 60s Waveform (Direct Traffic Excluded) */}
+      <section class="surface-box overview-traffic-card" aria-label="代理实时流量">
+        <div class="overview-kpi-grid" role="group" aria-label="代理流量指标">
           <div class="overview-kpi">
-            <span class="overview-kpi-label">实时下行</span>
+            <span class="overview-kpi-label">代理下行</span>
             <span class={['overview-kpi-value', 'num', downSpeed() > 0 ? 'active' : 'zero']}>
               <span class="overview-speed-arrow down" aria-hidden="true">↓</span>
               <span>{formatSpeed(downSpeed())}</span>
@@ -529,7 +621,7 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
           </div>
 
           <div class="overview-kpi">
-            <span class="overview-kpi-label">实时上行</span>
+            <span class="overview-kpi-label">代理上行</span>
             <span class={['overview-kpi-value', 'num', upSpeed() > 0 ? 'active' : 'zero']}>
               <span class="overview-speed-arrow up" aria-hidden="true">↑</span>
               <span>{formatSpeed(upSpeed())}</span>
@@ -537,55 +629,36 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
           </div>
 
           <div class="overview-kpi">
-            <span class="overview-kpi-label">累计流量</span>
+            <span class="overview-kpi-label">本次累计代理</span>
             <div
               class={[
                 'overview-kpi-totals',
                 'num',
-                downloadTotal() === 0 && uploadTotal() === 0 ? 'zero' : 'active',
+                proxyDownloadTotal() === 0 && proxyUploadTotal() === 0 ? 'zero' : 'active',
               ]}
             >
               <span class="overview-kpi-total-item">
                 <span class="overview-speed-arrow down" aria-hidden="true">↓</span>
-                <span>{formatBytes(downloadTotal())}</span>
+                <span>{formatBytes(proxyDownloadTotal())}</span>
               </span>
               <span class="overview-kpi-total-item">
                 <span class="overview-speed-arrow up" aria-hidden="true">↑</span>
-                <span>{formatBytes(uploadTotal())}</span>
+                <span>{formatBytes(proxyUploadTotal())}</span>
               </span>
             </div>
           </div>
 
           <div class="overview-kpi">
-            <div class="overview-kpi-head">
-              <span class="overview-kpi-label">活动连接</span>
-              <Show when={app().status().ready && pathCounts().all > 0}>
-                <span class="overview-kpi-sub num">
-                  代理 {pathCounts().proxy} · 直连 {pathCounts().direct}
-                </span>
-              </Show>
-            </div>
-            <div class="overview-kpi-conn-row">
-              <span
-                class={[
-                  'overview-kpi-value',
-                  'num',
-                  !app().status().ready || pathCounts().all === 0 ? 'zero' : 'active',
-                ]}
-              >
-                {app().status().ready ? pathCounts().all : 0}
-              </span>
-              <Show when={app().status().ready && pathCounts().all > 0}>
-                <div
-                  class="conn-ratio-bar overview-ratio-bar"
-                  title={`代理 ${pathCounts().proxy} 条 (${proxyRatio()}%) · 直连 ${pathCounts().direct} 条 (${100 - proxyRatio()}%)`}
-                  aria-hidden="true"
-                >
-                  <div class="conn-ratio-proxy" style={{ width: `${proxyRatio()}%` }} />
-                  <div class="conn-ratio-direct" style={{ width: `${100 - proxyRatio()}%` }} />
-                </div>
-              </Show>
-            </div>
+            <span class="overview-kpi-label">活跃代理连接</span>
+            <span
+              class={[
+                'overview-kpi-value',
+                'num',
+                !app().status().ready || activeProxyCount() === 0 ? 'zero' : 'active',
+              ]}
+            >
+              {activeProxyCount()}
+            </span>
           </div>
         </div>
 
@@ -594,17 +667,17 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
             <div class="overview-chart-legend">
               <span class="overview-legend-item">
                 <span class="overview-legend-swatch down" aria-hidden="true" />
-                <span>下行</span>
+                <span>代理下行</span>
               </span>
               <span class="overview-legend-item">
                 <span class="overview-legend-swatch up" aria-hidden="true" />
-                <span>上行</span>
+                <span>代理上行</span>
               </span>
             </div>
             <span class="overview-chart-scale num">
               {app().status().ready && chart().hasPoints
                 ? `近 60 秒 · 峰值 ${formatSpeed(chart().peak)}`
-                : '近 60 秒实时速率趋势'}
+                : '近 60 秒代理速率趋势'}
             </span>
           </div>
 
@@ -686,323 +759,93 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
         </div>
       </section>
 
-      {/* Row 3: Active Traffic Targets / LAN Devices + Resource & Routing Health Summary */}
+      {/* Tier 3: Active Proxy Destinations + Isolation & Source Operations */}
       <div class="overview-detail-grid">
-        <section class="surface-box overview-activity-card" aria-label="实时活跃快照">
-          <div class="surface-header overview-activity-header">
+        <section class="surface-box overview-activity-card" aria-label="活跃代理目标">
+          <div class="surface-header overview-section-header">
             <div class="surface-title-group">
-              <h2 class="surface-title">
-                {effectiveActivityScope() === 'devices' ? '活跃设备' : '活跃访问目标'}
-              </h2>
-              <Show when={terminalRows().length > 0}>
-                <div class="seg-rail overview-activity-rail" role="group" aria-label="活跃快照维度">
-                  <button
-                    type="button"
-                    class={['seg-btn', { active: effectiveActivityScope() === 'targets' }]}
-                    aria-pressed={effectiveActivityScope() === 'targets' ? 'true' : 'false'}
-                    onClick={() => setActivityScope('targets')}
-                  >
-                    目标
-                  </button>
-                  <button
-                    type="button"
-                    class={['seg-btn', { active: effectiveActivityScope() === 'devices' }]}
-                    aria-pressed={effectiveActivityScope() === 'devices' ? 'true' : 'false'}
-                    onClick={() => setActivityScope('devices')}
-                  >
-                    设备
-                  </button>
-                </div>
+              <h2 class="surface-title">活跃代理目标</h2>
+              <Show when={app().status().ready && proxyDomainGroups().length > 0}>
+                <span class="mono-tag num">{proxyDomainGroups().length}</span>
               </Show>
             </div>
             <button
               type="button"
               class="text-link"
-              onClick={() => (
-                effectiveActivityScope() === 'devices'
-                  ? app().navigateToRouting('devices')
-                  : app().setActiveNav('connections')
-              )}
+              onClick={() => app().setActiveNav('connections')}
             >
-              <span>查看全部</span>
+              <span>全部连接</span>
               <ChevronRightIcon size={13} />
             </button>
           </div>
 
           <Show
-            when={effectiveActivityScope() === 'targets'}
+            when={app().status().ready && topProxyDomains().length > 0}
             fallback={
-              <Show
-                when={topDevices().length > 0}
-                fallback={
-                  <div class="overview-list-empty">
-                    当前暂无活跃局域网设备。
-                  </div>
-                }
-              >
-                <div class="hairline-list">
-                  <For each={topDevices()} keyed={(device) => device.ip}>
-                    {(device) => {
-                      const down = () => device().downloadSpeed
-                      const up = () => device().uploadSpeed
-                      const active = () => down() > 0 || up() > 0
-                      const policyLabel = () => {
-                        const row = device()
-                        if (row.failClosed) return '节点不可用'
-                        if (row.mode === 'dedicated' && row.target) {
-                          return cleanNodeDisplay(row.target).name
-                        }
-                        return terminalModeLabel(row.mode)
-                      }
-                      const policyClass = () => {
-                        const row = device()
-                        if (row.failClosed) return 'danger'
-                        if (row.mode === 'direct') return 'direct'
-                        if (row.mode === 'block_overseas') return 'warning'
-                        return 'proxy'
-                      }
-                      return (
-                        <button
-                          type="button"
-                          class="hairline-row interactive overview-target-row"
-                          onClick={() => app().navigateToRouting('devices')}
-                        >
-                          <div class="overview-target-lead">
-                            <span class="overview-device-icon" aria-hidden="true">
-                              <MonitorSmartphoneIcon size={15} />
-                            </span>
-                            <div class="overview-target-info">
-                              <span class="overview-target-domain">{device().displayName}</span>
-                              <span class="overview-target-sub mono">
-                                {device().displayName !== device().ip
-                                  ? `${device().ip}${device().connectionCount > 0 ? ` · ${device().connectionCount} 条连接` : ''}`
-                                  : device().connectionCount > 0
-                                    ? `${device().connectionCount} 条活动连接`
-                                    : '局域网设备'}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div class="overview-target-end">
-                            <span class={['overview-outbound-chip', policyClass()]}>
-                              {policyLabel()}
-                            </span>
-                            <div class={['overview-target-metric', 'num', { live: active() }]}>
-                              <Show
-                                when={active()}
-                                fallback={<span>空闲</span>}
-                              >
-                                <Show when={down() > 0}>
-                                  <span>
-                                    <span class="overview-speed-arrow down" aria-hidden="true">↓</span> {formatSpeed(down())}
-                                  </span>
-                                </Show>
-                                <Show when={up() > 0}>
-                                  <span class={down() > 0 ? 'overview-target-metric-sub' : undefined}>
-                                    <span class="overview-speed-arrow up" aria-hidden="true">↑</span> {formatSpeed(up())}
-                                  </span>
-                                </Show>
-                              </Show>
-                            </div>
-                          </div>
-                        </button>
-                      )
-                    }}
-                  </For>
-                </div>
-              </Show>
+              <div class="overview-list-empty">
+                {app().status().ready
+                  ? '当前暂无活跃代理连接。'
+                  : '启动服务后将在此实时聚合走代理的访问目标。'}
+              </div>
             }
           >
-            <Show
-              when={app().status().ready && topDomains().length > 0}
-              fallback={
-                <div class="overview-list-empty">
-                  {app().status().ready
-                    ? '当前暂无活动连接。'
-                    : '启动服务后将在此实时聚合最活跃的访问目标。'}
-                </div>
-              }
-            >
-              <div class="hairline-list">
-                <For each={topDomains()} keyed={(group) => group.id}>
-                  {(group) => {
-                    const direct = () => isDirectOutbound(group().outbound)
-                    const cleanedOut = () => cleanNodeDisplay(group().outbound)
-                    const down = () => group().downloadSpeed
-                    const up = () => group().uploadSpeed
-                    const speed = () => groupSpeed(group())
-                    return (
-                      <button
-                        type="button"
-                        class="hairline-row interactive overview-target-row"
-                        onClick={() => app().setActiveNav('connections')}
-                      >
-                        <div class="overview-target-lead">
-                          <SiteMark domain={group().domain} />
-                          <div class="overview-target-info">
-                            <span class="overview-target-domain">{group().domain}</span>
-                            <span class="overview-target-sub">
-                              {group().count > 1 ? `${group().count} 条连接 · ` : ''}
-                              {group().ruleLabel}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div class="overview-target-end">
-                          <span
-                            class={[
-                              'overview-outbound-chip',
-                              direct() ? 'direct' : 'proxy',
-                            ]}
-                          >
-                            {direct() ? '直连' : cleanedOut().name}
+            <div class="hairline-list">
+              <For each={topProxyDomains()} keyed={(group) => group.id}>
+                {(group) => {
+                  const cleanedOut = () => cleanNodeDisplay(group().outbound)
+                  const down = () => group().downloadSpeed
+                  const up = () => group().uploadSpeed
+                  const speed = () => groupSpeed(group())
+                  return (
+                    <button
+                      type="button"
+                      class="hairline-row interactive overview-target-row"
+                      onClick={() => app().setActiveNav('connections')}
+                    >
+                      <div class="overview-target-lead">
+                        <SiteMark domain={group().domain} />
+                        <div class="overview-target-info">
+                          <span class="overview-target-domain">{group().domain}</span>
+                          <span class="overview-target-sub">
+                            {describeProxyGroupSub(group())}
                           </span>
-                          <div class={['overview-target-metric', 'num', { live: speed() > 0 }]}>
-                            <Show
-                              when={speed() > 0}
-                              fallback={<span>{formatBytes(group().download + group().upload)}</span>}
-                            >
-                              <Show when={down() > 0}>
-                                <span>
-                                  <span class="overview-speed-arrow down" aria-hidden="true">↓</span> {formatSpeed(down())}
-                                </span>
-                              </Show>
-                              <Show when={up() > 0}>
-                                <span class={down() > 0 ? 'overview-target-metric-sub' : undefined}>
-                                  <span class="overview-speed-arrow up" aria-hidden="true">↑</span> {formatSpeed(up())}
-                                </span>
-                              </Show>
-                            </Show>
-                          </div>
                         </div>
-                      </button>
-                    )
-                  }}
-                </For>
-              </div>
-            </Show>
+                      </div>
+
+                      <div class="overview-target-end">
+                        <span class="overview-outbound-chip proxy">
+                          {cleanedOut().name}
+                        </span>
+                        <div class={['overview-target-metric', 'num', { live: speed() > 0 }]}>
+                          <Show
+                            when={speed() > 0}
+                            fallback={<span>{formatBytes(group().download + group().upload)}</span>}
+                          >
+                            <Show when={down() > 0}>
+                              <span>
+                                <span class="overview-speed-arrow down" aria-hidden="true">↓</span> {formatSpeed(down())}
+                              </span>
+                            </Show>
+                            <Show when={up() > 0}>
+                              <span class={down() > 0 ? 'overview-target-metric-sub' : undefined}>
+                                <span class="overview-speed-arrow up" aria-hidden="true">↑</span> {formatSpeed(up())}
+                              </span>
+                            </Show>
+                          </Show>
+                        </div>
+                      </div>
+                    </button>
+                  )
+                }}
+              </For>
+            </div>
           </Show>
         </section>
 
-        <section class="surface-box overview-health-card" aria-label="分流与资源概览">
-          <div class="surface-header">
-            <h2 class="surface-title">分流与资源概览</h2>
-            <button
-              type="button"
-              class="text-link"
-              onClick={() => app().setActiveNav('settings')}
-            >
-              <span>系统设置</span>
-              <ChevronRightIcon size={13} />
-            </button>
-          </div>
-
-          <div class="overview-stat-grid">
-            <button
-              type="button"
-              class={['overview-stat-tile', { alert: sourceAlertCount() > 0 }]}
-              onClick={() => app().navigateToNodes(sourceAlertCount() > 0 ? 'sources' : 'pool')}
-            >
-              <div class="overview-stat-top">
-                <span class="overview-stat-label">
-                  <GlobeIcon size={14} />
-                  <span>代理节点</span>
-                </span>
-                <Show when={sourceAlertCount() > 0}>
-                  <span class="status-dot crimson" aria-hidden="true" />
-                </Show>
-              </div>
-              <strong class="overview-stat-val num">
-                {candidateCount() > 0 ? candidateCount() : app().nodes().length}
-              </strong>
-              <span class={['overview-stat-sub', { danger: sourceAlertCount() > 0 }]}>
-                {sourceAlertCount() > 0
-                  ? `${sourceAlertCount()} 项节点源异常`
-                  : `${app().subs().length} 订阅 · ${app().nodes().length} 手动`}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              class={['overview-stat-tile', { alert: failClosedSeats() > 0 }]}
-              onClick={() => app().navigateToRouting('devices')}
-            >
-              <div class="overview-stat-top">
-                <span class="overview-stat-label">
-                  <MonitorSmartphoneIcon size={14} />
-                  <span>局域网设备</span>
-                </span>
-                <Show when={failClosedSeats() > 0}>
-                  <span class="status-dot crimson" aria-hidden="true" />
-                </Show>
-              </div>
-              <strong class="overview-stat-val num">{terminalRows().length}</strong>
-              <span class={['overview-stat-sub', { danger: failClosedSeats() > 0 }]}>
-                {failClosedSeats() > 0
-                  ? `${failClosedSeats()} 台节点不可用已阻断`
-                  : onlineDevices() > 0
-                    ? `${onlineDevices()} 台当前活跃`
-                    : '暂无活跃设备'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              class={['overview-stat-tile', { alert: failClosedPorts() > 0 }]}
-              onClick={() => app().navigateToRouting('ports')}
-            >
-              <div class="overview-stat-top">
-                <span class="overview-stat-label">
-                  <NetworkIcon size={14} />
-                  <span>独立代理端口</span>
-                </span>
-                <Show when={failClosedPorts() > 0}>
-                  <span class="status-dot crimson" aria-hidden="true" />
-                </Show>
-              </div>
-              <strong class="overview-stat-val num">{accessPortRows().length}</strong>
-              <span class={['overview-stat-sub', { danger: failClosedPorts() > 0 }]}>
-                {failClosedPorts() > 0
-                  ? `${failClosedPorts()} 个端口已阻断`
-                  : accessPortRows().length > 0
-                    ? '监听正常'
-                    : '尚未配置'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              class={['overview-stat-tile', { alert: skippedRules() > 0 }]}
-              onClick={() => app().navigateToRouting('rules')}
-            >
-              <div class="overview-stat-top">
-                <span class="overview-stat-label">
-                  <RouteIcon size={14} />
-                  <span>自定义规则</span>
-                </span>
-                <Show when={skippedRules() > 0}>
-                  <span class="status-dot crimson" aria-hidden="true" />
-                </Show>
-              </div>
-              <strong class="overview-stat-val num">{generalRules().length}</strong>
-              <span class={['overview-stat-sub', { danger: skippedRules() > 0 }]}>
-                {skippedRules() > 0
-                  ? `${skippedRules()} 条绑定节点失效`
-                  : generalRules().length > 0
-                    ? '按优先级生效'
-                    : '使用默认分流'}
-              </span>
-            </button>
-          </div>
-
-          <div class="overview-health-foot">
-            <div class="overview-sys-meta">
-              <Show when={currentVersion()}>
-                {(ver) => <span class="mono">{ver()}</span>}
-              </Show>
-              <Show when={app().status().platform}>
-                {(plat) => <span class="overview-sys-sep">{plat()}</span>}
-              </Show>
+        <section class="surface-box overview-routing-card" aria-label="分流隔离与节点源">
+          <div class="surface-header overview-section-header">
+            <div class="surface-title-group">
+              <h2 class="surface-title">分流隔离与节点源</h2>
               <Show when={app().versionInfo().has_update && app().versionInfo().latest}>
                 {(latest) => (
                   <button
@@ -1015,19 +858,195 @@ export function OverviewView(props: OverviewViewProps): JSX.Element {
                 )}
               </Show>
             </div>
+            <button
+              type="button"
+              class="text-link"
+              onClick={() => app().navigateToRouting()}
+            >
+              <span>管理分流</span>
+              <ChevronRightIcon size={13} />
+            </button>
+          </div>
 
-            <Show when={app().subs().length > 0}>
-              <Button
-                tone="ghost"
-                size="sm"
-                class="overview-refresh-btn"
-                icon={<RefreshCwIcon size={12} />}
-                loading={app().pendingActions().has('refreshSubs')}
-                onClick={app().handleOpenRefreshSubscriptionsConfirm}
+          <div class="hairline-list overview-ops-list">
+            {/* Row 1: Node Sources & Subscription Health */}
+            <div class="hairline-row overview-ops-split-row">
+              <button
+                type="button"
+                class="overview-ops-hit"
+                onClick={() => app().navigateToNodes('sources')}
               >
-                刷新订阅
-              </Button>
+                <div class="overview-target-lead">
+                  <span
+                    class={['overview-row-icon', { alert: sourceAlertCount() > 0 }]}
+                    aria-hidden="true"
+                  >
+                    <GlobeIcon size={15} />
+                  </span>
+                  <div class="overview-target-info">
+                    <span class="overview-target-domain">节点源管理</span>
+                    <span class={['overview-target-sub', { danger: sourceAlertCount() > 0 }]}>
+                      {sourceSummarySub()}
+                    </span>
+                  </div>
+                </div>
+
+                <Show when={sourceAlertCount() > 0}>
+                  <span class="overview-outbound-chip danger">
+                    {sourceAlertCount()} 项异常
+                  </span>
+                </Show>
+              </button>
+
+              <Show
+                when={app().subs().length > 0}
+                fallback={
+                  <button
+                    type="button"
+                    class="icon-button subtle"
+                    aria-label="前往节点源管理"
+                    onClick={() => app().navigateToNodes('sources')}
+                  >
+                    <ChevronRightIcon size={14} />
+                  </button>
+                }
+              >
+                <Button
+                  tone="ghost"
+                  size="sm"
+                  class="overview-refresh-btn"
+                  icon={<RefreshCwIcon size={12} />}
+                  loading={app().pendingActions().has('refreshSubs')}
+                  onClick={app().handleOpenRefreshSubscriptionsConfirm}
+                >
+                  刷新订阅
+                </Button>
+              </Show>
+            </div>
+
+            {/* Dynamic Rows: Dedicated Ports & Isolated / Active Proxy LAN Devices */}
+            <Show
+              when={isolationHighlights().length > 0}
+              fallback={
+                <button
+                  type="button"
+                  class="hairline-row interactive overview-target-row"
+                  onClick={() => app().navigateToRouting()}
+                >
+                  <div class="overview-target-lead">
+                    <span class="overview-row-icon" aria-hidden="true">
+                      <MonitorSmartphoneIcon size={15} />
+                    </span>
+                    <div class="overview-target-info">
+                      <span class="overview-target-domain">设备与独立端口隔离</span>
+                      <span class="overview-target-sub">
+                        {totalIsolatedCount() > 0
+                          ? `已发现 ${totalIsolatedCount()} 项终端或端口，点击配置静态出口`
+                          : '按局域网设备 IP 或独立端口分配固定代理出口'}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="overview-target-end">
+                    <ChevronRightIcon size={14} class="overview-row-chevron" />
+                  </div>
+                </button>
+              }
+            >
+              <For each={isolationHighlights()} keyed={(item) => item.key}>
+                {(item) => {
+                  const active = () => item().downSpeed > 0 || item().upSpeed > 0
+                  return (
+                    <button
+                      type="button"
+                      class="hairline-row interactive overview-target-row"
+                      onClick={() => app().navigateToRouting(item().tab)}
+                    >
+                      <div class="overview-target-lead">
+                        <span
+                          class={['overview-row-icon', { alert: item().blocked }]}
+                          aria-hidden="true"
+                        >
+                          <Show
+                            when={item().kind === 'port'}
+                            fallback={<MonitorSmartphoneIcon size={15} />}
+                          >
+                            <NetworkIcon size={15} />
+                          </Show>
+                        </span>
+                        <div class="overview-target-info">
+                          <span class="overview-target-domain">{item().title}</span>
+                          <span class={['overview-target-sub', 'mono', { danger: item().blocked }]}>
+                            {item().sub}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div class="overview-target-end">
+                        <span class={['overview-outbound-chip', item().chipTone]}>
+                          {item().chipLabel}
+                        </span>
+                        <Show when={active()}>
+                          <div class="overview-target-metric num live">
+                            <Show when={item().downSpeed > 0}>
+                              <span>
+                                <span class="overview-speed-arrow down" aria-hidden="true">↓</span> {formatSpeed(item().downSpeed)}
+                              </span>
+                            </Show>
+                            <Show when={item().upSpeed > 0}>
+                              <span class={item().downSpeed > 0 ? 'overview-target-metric-sub' : undefined}>
+                                <span class="overview-speed-arrow up" aria-hidden="true">↑</span> {formatSpeed(item().upSpeed)}
+                              </span>
+                            </Show>
+                          </div>
+                        </Show>
+                      </div>
+                    </button>
+                  )
+                }}
+              </For>
             </Show>
+
+            {/* Final Row: Custom Routing Rules Summary */}
+            <button
+              type="button"
+              class="hairline-row interactive overview-target-row"
+              onClick={() => app().navigateToRouting('rules')}
+            >
+              <div class="overview-target-lead">
+                <span
+                  class={['overview-row-icon', { alert: skippedRules() > 0 }]}
+                  aria-hidden="true"
+                >
+                  <RouteIcon size={15} />
+                </span>
+                <div class="overview-target-info">
+                  <span class="overview-target-domain">自定义分流规则</span>
+                  <span class={['overview-target-sub', { danger: skippedRules() > 0 }]}>
+                    {skippedRules() > 0
+                      ? `${skippedRules()} 条规则因绑定节点不可用已阻断`
+                      : generalRules().length > 0
+                        ? `${generalRules().length} 条规则按优先级生效`
+                        : '按默认分流策略转发'}
+                  </span>
+                </div>
+              </div>
+
+              <div class="overview-target-end">
+                <Show
+                  when={skippedRules() > 0}
+                  fallback={
+                    <>
+                      <Show when={generalRules().length > 0}>
+                        <span class="mono-tag num">{generalRules().length} 条</span>
+                      </Show>
+                      <ChevronRightIcon size={14} class="overview-row-chevron" />
+                    </>
+                  }
+                >
+                  <span class="overview-outbound-chip danger">已阻断</span>
+                </Show>
+              </div>
+            </button>
           </div>
         </section>
       </div>

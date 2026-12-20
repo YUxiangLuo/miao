@@ -20,10 +20,12 @@ export interface ClashProxiesPayload {
   proxies: ClashProxies
 }
 
-/** WS /traffic 消息 */
+/** WS /traffic 消息（纯代理实时速率与本次运行累计纯代理字节） */
 export interface ClashTraffic {
   up: number
   down: number
+  upTotal?: number
+  downTotal?: number
 }
 
 /** GET /proxies/{name}/delay 响应 */

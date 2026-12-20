@@ -52,6 +52,7 @@ pub struct AppState {
     pub sub_refresh_cancel: Notify,
     /// 定时刷新配置/开关变化或服务关闭时唤醒调度循环重算（见 `runtime::scheduler`）。
     pub scheduled_refresh_wake: Notify,
+    pub proxy_traffic: crate::services::proxy_traffic::ProxyTrafficHub,
     pub subscription_refresh: SubscriptionRefresh,
     pub(crate) subscription_recovery: recovery::SubscriptionRecovery,
     /// Latest foreground refresh generation that accepted a subscription
@@ -181,6 +182,7 @@ impl AppState {
             sub_refresh_generation: AtomicU64::new(0),
             sub_refresh_cancel: Notify::new(),
             scheduled_refresh_wake: Notify::new(),
+            proxy_traffic: crate::services::proxy_traffic::ProxyTrafficHub::default(),
             subscription_refresh: SubscriptionRefresh::default(),
             subscription_recovery: recovery::SubscriptionRecovery::default(),
             sub_refresh_success_generation: AtomicU64::new(0),

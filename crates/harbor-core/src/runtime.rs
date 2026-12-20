@@ -248,6 +248,8 @@ pub(crate) async fn spawn_resolved(
 
     // 定时刷新调度循环与服务同生命周期；关闭时通过 wake Notify 退出。
     scheduler::spawn(app_state.clone());
+    #[cfg(not(test))]
+    crate::services::proxy_traffic::spawn(app_state.clone());
 
     let (init_cancel, init_rx) = oneshot::channel();
     let init_task = tokio::spawn(async move {
@@ -286,6 +288,7 @@ pub(crate) async fn shutdown_runtime(state: &Arc<AppState>) {
     state.lifecycle.shutdown();
     state.next_sub_refresh();
     state.scheduled_refresh_wake.notify_waiters();
+    state.proxy_traffic.reset_session();
     // A disconnected write can still be doing SSH/network work outside the
     // transaction lock. Drain it before taking that lock or declaring shutdown
     // complete. Terminal lifecycle intent prevents rollback from restarting.

@@ -250,14 +250,17 @@ describe('useTraffic', () => {
     expect(result.trafficHistory()[0]).toMatchObject({ up: 50, down: 500 })
     expect(result.traffic()).toEqual({ up: 640, down: 6400 })
 
-    // After a 90s gap (e.g. tab sleep), old samples outside the 60s window are pruned
+    // After a 90s gap (e.g. tab sleep), old samples outside the 60s window are pruned;
+    // pure-proxy session totals (upTotal / downTotal) are parsed and clamped to >= 0
     rs.setSystemTime(1_000_000 + 64 * 500 + 90_000)
-    ws.onmessage?.({ data: JSON.stringify({ up: -5, down: 1200 }) })
+    ws.onmessage?.({
+      data: JSON.stringify({ up: -5, down: 1200, upTotal: -100, downTotal: 524288 }),
+    })
     flush()
-    expect(result.traffic()).toEqual({ up: 0, down: 1200 })
+    expect(result.traffic()).toEqual({ up: 0, down: 1200, upTotal: 0, downTotal: 524288 })
     expect(result.trafficHistory()).toHaveLength(1)
 
-    // WebSocket disconnect immediately clears frozen speeds and history
+    // WebSocket disconnect immediately clears frozen speeds, totals, and history
     ws.onclose?.()
     flush()
     expect(result.traffic()).toEqual({})

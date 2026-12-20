@@ -342,10 +342,14 @@ describe('Harbor Console integration', () => {
     expect(await screen.findByRole('heading', { name: '总览' })).toBeInTheDocument()
     expect(screen.getAllByRole('group', { name: '分流模式切换' })).toHaveLength(1)
 
-    // Switch Overview activity snapshot from targets to LAN devices
-    const activityScopeGroup = screen.getByRole('group', { name: '活跃快照维度' })
-    await user.click(within(activityScopeGroup).getByRole('button', { name: '设备' }))
-    expect(await screen.findByRole('heading', { name: '活跃设备' })).toBeInTheDocument()
+    // Overview stays free of PID/MCP clutter and surfaces saved LAN devices directly in 分流隔离与节点源
+    expect(screen.queryByText(/^PID\s+\d+/)).toBeNull()
+    expect(screen.queryByText(/MCP\s+(已开启|未开启)/)).toBeNull()
+    expect(screen.queryByRole('group', { name: '活跃快照维度' })).toBeNull()
+    const routingOpsCard = screen.getByRole('region', { name: '分流隔离与节点源' })
+    expect(within(routingOpsCard).getByText('NAS 主机')).toBeInTheDocument()
+    await user.click(within(routingOpsCard).getByRole('button', { name: /NAS 主机/ }))
+    expect(await screen.findByRole('heading', { name: '分流隔离' })).toBeInTheDocument()
 
     // Verify 4-state motion policy selector in Settings persists and syncs root dataset
     await user.click(within(nav).getByRole('button', { name: /系统设置/ }))
@@ -748,9 +752,19 @@ describe('Harbor Console integration', () => {
       }
       if (url === '/api/clash/connections') {
         return jsonResponse({
-          uploadTotal: 2048,
-          downloadTotal: 10240,
+          uploadTotal: 25_000_000,
+          downloadTotal: 99_999_999,
           connections: [
+            {
+              id: 'conn-direct-bili',
+              upload: 1024 * 1024,
+              download: 50 * 1024 * 1024,
+              start: '2026-12-17T02:00:00Z',
+              chains: ['direct'],
+              rule: 'rule_set=chinasite => route(direct)',
+              rulePayload: '',
+              metadata: { host: 'upos.bilivideo.com', network: 'tcp', destinationPort: '443', sourceIP: '192.168.8.10' },
+            },
             {
               id: 'conn-mobile-1',
               upload: 512,
@@ -791,19 +805,26 @@ describe('Harbor Console integration', () => {
     expect(container.querySelector('.mobile-topbar-status')).toHaveTextContent('运行中·规则分流')
 
     // Even on mobile with zero rules & zero access ports, /api/clash/connections populates Overview
+    // while strictly filtering out direct connections, direct labels, and direct totals
     expect(await screen.findByText('example.com')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/clash/connections', expect.anything())
+    expect(screen.queryByText('upos.bilivideo.com')).toBeNull()
+    expect(container.querySelector('.conn-ratio-bar')).toBeNull()
+    const trafficSection = screen.getByRole('region', { name: '代理实时流量' })
+    expect(trafficSection).not.toHaveTextContent('直连')
 
-    // Live WebSocket frames drive KPI speeds and draw SVG waveform; disconnect clears stale state
+    // Live WebSocket frames drive pure-proxy KPI speeds, session totals, and SVG waveform; disconnect clears state
     expect(MockTrafficSocket.instances.length).toBeGreaterThanOrEqual(1)
     const ws = MockTrafficSocket.instances[0]
     ws.onopen?.()
-    ws.onmessage?.({ data: JSON.stringify({ up: 1024, down: 4096 }) })
-    ws.onmessage?.({ data: JSON.stringify({ up: 2048, down: 8192 }) })
+    ws.onmessage?.({ data: JSON.stringify({ up: 1024, down: 4096, upTotal: 32768, downTotal: 1048576 }) })
+    ws.onmessage?.({ data: JSON.stringify({ up: 2048, down: 8192, upTotal: 65536, downTotal: 2097152 }) })
     flush()
     expect(container.querySelector('path.overview-chart-line.down')).toBeInTheDocument()
     expect(container.querySelector('path.overview-chart-line.up')).toBeInTheDocument()
     expect(screen.getByText('8.0 KB/s')).toBeInTheDocument()
+    expect(within(trafficSection).getByText('2.0 MB')).toBeInTheDocument()
+    expect(within(trafficSection).getByText('64.0 KB')).toBeInTheDocument()
 
     ws.onclose?.()
     flush()
@@ -827,6 +848,12 @@ describe('Harbor Console integration', () => {
         }),
       )
     })
+
+    // Switching to ConnectionsView still preserves its dual proxy/direct topbar pills & ratio bar
+    await user.click(within(mobileNav).getByRole('button', { name: /连接/ }))
+    expect(await screen.findByRole('heading', { name: '实时连接' })).toBeInTheDocument()
+    expect(container.querySelector('.conn-telemetry-strip .conn-ratio-bar')).toBeInTheDocument()
+    expect(await screen.findByText('upos.bilivideo.com')).toBeInTheDocument()
   })
 
   it('shows transitional starting status when running is true before ready becomes true', async () => {

@@ -165,8 +165,15 @@ export function useTraffic(ready: Accessor<boolean>) {
       const now = Date.now()
       const up = Math.max(0, data.up)
       const down = Math.max(0, data.down)
+      const nextTraffic: Partial<ClashTraffic> = { up, down }
+      if (typeof data.upTotal === 'number' && Number.isFinite(data.upTotal)) {
+        nextTraffic.upTotal = Math.max(0, data.upTotal)
+      }
+      if (typeof data.downTotal === 'number' && Number.isFinite(data.downTotal)) {
+        nextTraffic.downTotal = Math.max(0, data.downTotal)
+      }
       const sample: TrafficSample = { up, down, ts: now }
-      setTraffic({ up, down })
+      setTraffic(nextTraffic)
       setTrafficHistory((prev) => {
         const cutoff = now - TRAFFIC_HISTORY_WINDOW_MS
         const fresh = prev.filter((item) => item.ts >= cutoff)

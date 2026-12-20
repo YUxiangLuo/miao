@@ -21,6 +21,7 @@ pub use embedded::extract_sing_box_to;
 pub const CLASH_API_HOST: &str = "127.0.0.1:6262";
 pub const CLASH_API_BASE: &str = "http://127.0.0.1:6262";
 pub const CLASH_TRAFFIC_WS: &str = "ws://127.0.0.1:6262/traffic";
+pub const CLASH_CONNECTIONS_WS: &str = "ws://127.0.0.1:6262/connections?interval=1000";
 
 pub fn clash_api_url(path: &str) -> String {
     format!("{CLASH_API_BASE}{path}")
@@ -67,6 +68,11 @@ pub async fn kernel_status(state: &AppState) -> KernelStatus {
                         RuntimePhase::Stopped
                     },
                 );
+                if runtime.should_run {
+                    state.proxy_traffic.mark_disconnected();
+                } else {
+                    state.proxy_traffic.reset_session();
+                }
             }
             Err(_) => {
                 let runtime = state.lifecycle.snapshot();
@@ -282,6 +288,7 @@ async fn publish_kernel_ready(state: &AppState, generation: u64) -> AppResult<()
     // recovery will keep retrying forever. Covers startup, manual recovery,
     // rollback and watchdog starts at the same authoritative Ready boundary.
     crate::services::version::mark_upgrade_healthy();
+    state.proxy_traffic.notify();
     Ok(())
 }
 
@@ -393,6 +400,11 @@ pub async fn stop_sing_internal(state: &Arc<AppState>) {
     }
     *lock = None;
     state.lifecycle.finish(generation, RuntimePhase::Stopped);
+    if state.lifecycle.snapshot().should_run {
+        state.proxy_traffic.mark_disconnected();
+    } else {
+        state.proxy_traffic.reset_session();
+    }
 }
 
 mod watcher;
