@@ -64,6 +64,10 @@ impl Activation {
         })
     }
 
+    pub(super) fn config_sha256(&self) -> &str {
+        &self.request.config_sha256
+    }
+
     pub(super) async fn acknowledged(&self, pid: u32) -> bool {
         let Ok(bytes) = tokio::fs::read(&self.ack_path).await else {
             return false;

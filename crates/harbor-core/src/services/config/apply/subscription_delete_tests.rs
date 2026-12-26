@@ -84,7 +84,6 @@ impl Fixture {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let mut config = Config {
             subs: vec![urls[0].clone()],
-            nodes,
             ..Config::default()
         };
         if keep_b {
@@ -108,9 +107,10 @@ impl Fixture {
                 .unwrap()
                 .fetch_succeeded
         );
-        // Add the rule only after A owns its stable tag; otherwise the binding
-        // allocator correctly reserves the rule's missing target for safety.
+        // As in the panel, establish A's identity before referencing its tag
+        // from a manual detour or a rule. Unowned names are reserved.
         let mut edit = ConfigEdit::begin(&state).await;
+        edit.candidate.nodes = nodes;
         edit.candidate
             .custom_rules
             .push(r#"{"domain_suffix":"deleted.example","outbound":"node-a"}"#.into());
@@ -535,3 +535,57 @@ async fn subscription_delete_persistence_failure_restores_runtime_and_snapshot()
 }
 
 mod edge_cases;
+
+#[tokio::test]
+async fn review_total_fetch_failure_preserves_healthy_runtime_without_snapshot() {
+    review_check_fetch(false, true).await;
+}
+
+#[tokio::test]
+async fn review_control_total_fetch_failure_with_snapshot() {
+    review_check_fetch(true, true).await;
+}
+
+#[tokio::test]
+async fn failed_refresh_while_stopped_keeps_entries_for_the_next_start() {
+    review_check_fetch(false, false).await;
+}
+
+async fn review_check_fetch(keep_snapshot: bool, running: bool) {
+    use crate::services::commands::subs::refresh_subs;
+    let f = Fixture::new(false, false, vec![manual_node(None)], running).await;
+    let before = f.runtime();
+    let cached = std::fs::read(&f.state.runtime_paths.config_cache).unwrap();
+    assert_eq!(f.state.lifecycle.snapshot().ready, running);
+    if !keep_snapshot {
+        f.discard_snapshot().await;
+    }
+    assert!(f.state.runtime_paths.config_cache.is_file());
+    f.sources[0].mode.store(1, Ordering::Relaxed);
+    let result = refresh_subs(f.state.clone()).await.unwrap();
+    let after = f.runtime();
+    let contains_a = |doc: &serde_json::Value| {
+        doc["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["tag"] == "node-a")
+    };
+    let data = result.data.unwrap();
+    assert_eq!(f.state.lifecycle.snapshot().ready, running);
+    assert_eq!(
+        std::fs::read(&f.state.runtime_paths.config_cache).unwrap(),
+        cached
+    );
+    if !running {
+        crate::services::commands::service::start_service(f.state.clone())
+            .await
+            .unwrap();
+        assert!(f.state.lifecycle.snapshot().ready);
+        assert_eq!(f.runtime(), before);
+    }
+    stop_sing_internal(&f.state).await;
+    assert_eq!(before, after);
+    assert!(contains_a(&before));
+    assert!(!data.fetch_succeeded && !data.runtime_updated && contains_a(&after));
+}

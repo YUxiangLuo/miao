@@ -380,7 +380,8 @@ pub async fn refresh_subs(state: Arc<AppState>) -> CommandResult<SubscriptionRef
     let message = match (outcome.fetch_succeeded, update.updated()) {
         (true, true) => "Subscriptions fetched and runtime updated",
         (true, false) => "Subscriptions fetched",
-        (false, _) => "Subscription fetch failed; kept cached configuration",
+        (false, true) => "Subscription fetch failed; activated local fallback",
+        (false, false) => "Subscription fetch failed; runtime not updated",
     };
     Ok(success(
         message,

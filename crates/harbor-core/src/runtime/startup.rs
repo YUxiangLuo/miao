@@ -116,14 +116,9 @@ pub(super) async fn prepare_compatible_startup_cache(
     config: &Config,
     state: &Arc<AppState>,
 ) -> AppResult<StartupCacheKind> {
-    let cache_kind = match cache_compatibility(state, config).await {
-        CacheCompatibility::Verified => StartupCacheKind::Verified,
-        CacheCompatibility::Legacy => StartupCacheKind::Legacy,
-        CacheCompatibility::Incompatible(reason) => {
-            return Err(AppError::message(format!(
-                "Cached config provenance check failed: {reason}"
-            )));
-        }
+    let (cache_kind, bytes) = match read_compatible_cache(state, config).await? {
+        CachedRuntime::Verified(bytes) => (StartupCacheKind::Verified, bytes),
+        CachedRuntime::Legacy(bytes) => (StartupCacheKind::Legacy, bytes),
     };
 
     // A legacy cache has no input manifest proving that its automatic members
@@ -139,13 +134,9 @@ pub(super) async fn prepare_compatible_startup_cache(
         ));
     }
 
-    // Validate and inspect the cache in place. A rejected cache must not
-    // overwrite config.json, which is also the rollback snapshot source.
-    validate_sing_box_config(state, &state.runtime_paths.config_cache).await?;
-    let content = tokio::fs::read_to_string(&state.runtime_paths.config_cache)
-        .await
-        .map_err(|e| AppError::context("Failed to read cached config", e))?;
-    let json: serde_json::Value = serde_json::from_str(&content)
+    // Never copy unvalidated bytes over the active rollback material.
+    validate_prepared_config(state, &bytes).await?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| AppError::context("Cached config is invalid JSON", e))?;
     if cache_kind == StartupCacheKind::Legacy
         && !runtime_config_matches_node_select(&json, config.node_select)
@@ -154,7 +145,7 @@ pub(super) async fn prepare_compatible_startup_cache(
             "Cached config does not match the effective node_select",
         ));
     }
-    restore_config_from_cache(state).await?;
+    restore_runtime_config_bytes(state, &bytes).await?;
     Ok(cache_kind)
 }
 

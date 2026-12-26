@@ -553,3 +553,73 @@ async fn failed_refresh_commit_preserves_local_edit_committed_during_fetch() {
     assert!(state.sing_process.lock().await.is_none());
     tokio::fs::remove_dir_all(root).await.unwrap();
 }
+
+#[tokio::test]
+async fn review_rejected_cache_must_not_be_reactivated_by_an_edit() {
+    use crate::services::config::{cache_compatibility, save_config_cache, CacheCompatibility};
+    let (root, state, mut previous) = refresh_commit_failure_fixture("review-cache").await;
+    tokio::fs::remove_dir(&state.volatile_path).await.unwrap();
+    previous.node_select = NodeSelect::Manual;
+    previous.nodes = vec![r#"{"type":"socks","tag":"retired-exit","server":"192.0.2.11","server_port":1080,"version":"5"}"#.to_string()];
+    *state.config.write().await = previous.clone();
+    regenerate_without_restart_runtime(&previous, &state, SubSource::SnapshotOrLocal)
+        .await
+        .unwrap();
+    save_config_cache(&state).await;
+    let stale = tokio::fs::read(&state.runtime_paths.config_cache)
+        .await
+        .unwrap();
+    assert_eq!(
+        cache_compatibility(&state, &previous).await,
+        CacheCompatibility::Verified
+    );
+    tokio::fs::remove_file(&state.runtime_paths.active_config)
+        .await
+        .unwrap();
+    // Emulate an offline configuration change followed by a failed cold start.
+    let current = Config {
+        route_mode: crate::models::RouteMode::Rule,
+        subs: vec!["https://new.invalid/sub".into()],
+        ..Config::default()
+    };
+    *state.config.write().await = current.clone();
+    *state.stable_config.write().await = StableConfig::from(&current);
+    state
+        .lifecycle
+        .finish(state.lifecycle.snapshot().generation, RuntimePhase::Failed);
+    assert!(matches!(
+        cache_compatibility(&state, &current).await,
+        CacheCompatibility::Incompatible(_)
+    ));
+    // Neither disk-only rollback nor a STOP/START transition can bless it.
+    assert!(
+        super::super::persist::verified_rollback_cache(&state, &current)
+            .await
+            .is_none()
+    );
+    assert!(!state.runtime_paths.active_config.exists());
+    tokio::fs::write(&state.runtime_paths.active_config, &stale)
+        .await
+        .unwrap();
+    assert!(!crate::services::config::active_config_matches_manifest(&state).await);
+    assert!(super::runtime_checkpoint_bytes(&state, false)
+        .await
+        .unwrap()
+        .is_none());
+    tokio::fs::remove_file(&state.runtime_paths.active_config)
+        .await
+        .unwrap();
+    let result =
+        crate::services::config::apply_route_mode(&state, crate::models::RouteMode::Global).await;
+    let ready = state.lifecycle.snapshot().ready;
+    let reused = tokio::fs::read(&state.runtime_paths.active_config)
+        .await
+        .ok()
+        .as_deref()
+        == Some(stale.as_slice());
+    let after = cache_compatibility(&state, &current).await;
+    stop_sing_internal(&state).await;
+    tokio::fs::remove_dir_all(root).await.unwrap();
+    assert!(result.is_err());
+    assert!(!reused && !ready && after != CacheCompatibility::Verified);
+}

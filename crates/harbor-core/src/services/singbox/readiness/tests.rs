@@ -73,6 +73,7 @@ mod controller {
         let pid = child.id().unwrap();
         *state.sing_process.lock().await = Some(SingBoxProcess {
             child,
+            confirmed_config_sha256: None,
             started_at: std::time::Instant::now(),
         });
         (root, state, generation, pid)

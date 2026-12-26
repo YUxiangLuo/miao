@@ -102,16 +102,18 @@ struct RuntimeCheckpoint {
 
 impl RuntimeCheckpoint {
     async fn capture(state: &AppState) -> AppResult<Self> {
+        let disk_only = !state.lifecycle.snapshot().should_run;
         Ok(Self {
-            runtime: read_file_snapshot(&state.runtime_paths.active_config)
-                .await?
-                .filter(|bytes| !bytes.is_empty()),
+            runtime: runtime_checkpoint_bytes(state, disk_only).await?,
             bindings: read_file_snapshot(&state.runtime_paths.node_bindings).await?,
         })
     }
 
     fn has_any_rollback_material(&self, state: &AppState) -> bool {
-        self.runtime.is_some() || has_config_cache(state) || has_sub_nodes_snapshot(state)
+        self.runtime.is_some()
+            || state.lifecycle.snapshot().ready
+            || has_config_cache(state)
+            || has_sub_nodes_snapshot(state)
     }
 
     async fn restore(
@@ -290,7 +292,17 @@ pub async fn edit_subscriptions<T>(
     let new_config = rebase_subscription_list(&old_config, candidate.subs);
     let report = fetched.report;
     let accepted_response = report.accepted_response();
-    let update = if new_config.subs == old_config.subs {
+    let update = if new_config.subs == old_config.subs
+        && report.total_failure()
+        && (crate::services::singbox::kernel_status(state).await.ready
+            || (!state.lifecycle.snapshot().should_run
+                && (state.runtime_paths.active_config.is_file() || has_config_cache(state))))
+    {
+        // No source accepted a response. In particular, a missing node snapshot
+        // must not turn a regular refresh into a manual-only configuration.
+        *state.config_warning.lock().await = Some(ALL_SUBS_FAILED.to_string());
+        Ok(RuntimeUpdate::None)
+    } else if new_config.subs == old_config.subs {
         regenerate_from_source(
             &old_config,
             state,
@@ -1030,6 +1042,7 @@ enum DiskRestoreOutcome {
 /// Restored=已恢复；MissingMaterial=本地无材料；Err=有材料但写回失败（磁盘 I/O 故障，
 /// 此时重新生成同样会卡在写盘，调用方直接上报即可）。
 async fn restore_disk_config(
+    old_config: &Config,
     state: &Arc<AppState>,
     snapshot: Option<&[u8]>,
 ) -> AppResult<DiskRestoreOutcome> {
@@ -1043,8 +1056,9 @@ async fn restore_disk_config(
             }
         }
     }
-    if has_config_cache(state) {
-        match restore_config_from_cache(state).await {
+    if let Some(bytes) = verified_rollback_cache(state, old_config).await {
+        validate_prepared_config(state, &bytes).await?;
+        match restore_runtime_config_bytes(state, &bytes).await {
             Ok(()) => return Ok(DiskRestoreOutcome::Restored),
             Err(err) => {
                 warn!(error = %err, "Failed to restore runtime config from cache");
@@ -1065,7 +1079,7 @@ async fn restore_previous_running_config(
 ) -> AppResult<()> {
     if crate::services::singbox::kernel_status(state).await.ready {
         // 内核还在跑变更前配置：回滚只是让磁盘重新等于运行中的状态，纯本地操作
-        return match restore_disk_config(state, snapshot).await? {
+        return match restore_disk_config(old_config, state, snapshot).await? {
             DiskRestoreOutcome::Restored => Ok(()),
             DiskRestoreOutcome::MissingMaterial => Err(AppError::message(
                 "运行配置回滚缺少本地快照，请刷新订阅恢复",
@@ -1086,18 +1100,17 @@ async fn restart_with_previous_config(
 
     // 本地材料分层（快照 → 缓存）：写回 → 校验 → 启动，全程不碰网络。
     // 校验挡掉损坏的材料，也兜住内核升级后旧配置不再合法的情况（落到下一层/重新生成）。
-    let cache = read_config_cache(state).await;
+    let cache = verified_rollback_cache(state, old_config).await;
     for (source, bytes) in [("snapshot", snapshot), ("cache", cache.as_deref())]
         .into_iter()
         .filter_map(|(source, bytes)| bytes.map(|b| (source, b)))
     {
-        if let Err(err) = restore_runtime_config_bytes(state, bytes).await {
-            warn!(error = %err, source = source, "Failed to write back runtime config, trying next source");
+        if let Err(err) = validate_prepared_config(state, bytes).await {
+            warn!(error = %err, source, "Restored runtime config failed validation, trying next source");
             continue;
         }
-        if let Err(err) = validate_sing_box_config(state, &state.runtime_paths.active_config).await
-        {
-            warn!(error = %err, source = source, "Restored runtime config failed validation, trying next source");
+        if let Err(err) = restore_runtime_config_bytes(state, bytes).await {
+            warn!(error = %err, source, "Failed to write back runtime config, trying next source");
             continue;
         }
 
@@ -1145,7 +1158,7 @@ async fn restore_previous_stopped_config(
 
     // 服务本就处于停止态：只需把磁盘修回变更前配置，不起进程；
     // 本地无快照/缓存才退化到本地订阅快照/手动节点重建（绝不持锁触网）。
-    match restore_disk_config(state, snapshot).await? {
+    match restore_disk_config(old_config, state, snapshot).await? {
         DiskRestoreOutcome::Restored => Ok(()),
         DiskRestoreOutcome::MissingMaterial => {
             let outcome =

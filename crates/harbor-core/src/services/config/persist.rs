@@ -25,7 +25,8 @@ const CACHE_MANIFEST_VERSION: u32 = 1;
 // Version 6 puts domestic/private bypass first and binds DNS cache tags to nodes.
 // Version 7 used custom-first routing before domestic-first became default; reject it too.
 // Version 8 adds the built-in api.deepseek.com direct bootstrap rule for AI recovery.
-const RUNTIME_CONFIG_SCHEMA_VERSION: u32 = 8;
+// Version 9 reserves missing detours and mirrors explicit reject rules to DNS.
+const RUNTIME_CONFIG_SCHEMA_VERSION: u32 = 9;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct CacheManifest {
@@ -43,7 +44,7 @@ pub enum CacheCompatibility {
     Incompatible(String),
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
@@ -141,24 +142,74 @@ fn verify_cache_manifest(
     CacheCompatibility::Verified
 }
 
-pub async fn cache_compatibility(state: &AppState, config: &Config) -> CacheCompatibility {
-    let cache = match tokio::fs::read(&state.runtime_paths.config_cache).await {
-        Ok(bytes) if !bytes.is_empty() => bytes,
-        Ok(_) => return CacheCompatibility::Incompatible("cache is empty".to_string()),
-        Err(err) => return CacheCompatibility::Incompatible(format!("cache unavailable: {err}")),
-    };
+async fn inspect_cache(state: &AppState, config: &Config, cache: &[u8]) -> CacheCompatibility {
     let manifest_bytes = match tokio::fs::read(&state.runtime_paths.cache_manifest).await {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return legacy_cache_compatibility(config);
+            return legacy_cache_compatibility(config)
         }
         Err(err) => {
-            return CacheCompatibility::Incompatible(format!("manifest unavailable: {err}"));
+            return CacheCompatibility::Incompatible(format!("manifest unavailable: {err}"))
         }
     };
     match serde_json::from_slice::<CacheManifest>(&manifest_bytes) {
-        Ok(manifest) => verify_cache_manifest(&manifest, &cache, config),
+        Ok(manifest) => verify_cache_manifest(&manifest, cache, config),
         Err(err) => CacheCompatibility::Incompatible(format!("manifest is invalid: {err}")),
+    }
+}
+
+#[cfg(test)]
+pub async fn cache_compatibility(state: &AppState, config: &Config) -> CacheCompatibility {
+    match read_config_cache_at(config_cache_path(state)).await {
+        Ok(bytes) => inspect_cache(state, config, &bytes).await,
+        Err(err) => CacheCompatibility::Incompatible(err.to_string()),
+    }
+}
+
+/// A deliberate Stop drops the live child and its acknowledgement. Do not
+/// let a later Start bypass cold-start checks for an orphaned active file.
+pub(crate) async fn active_config_matches_manifest(state: &AppState) -> bool {
+    let Some(bytes) = snapshot_runtime_config(state).await else {
+        return false;
+    };
+    let config = state.config.read().await.clone();
+    inspect_cache(state, &config, &bytes).await == CacheCompatibility::Verified
+}
+
+pub(crate) enum CachedRuntime {
+    Verified(Vec<u8>),
+    Legacy(Vec<u8>),
+}
+
+/// Bind the eligibility decision to exactly the bytes the caller will install.
+pub(crate) async fn read_compatible_cache(
+    state: &AppState,
+    config: &Config,
+) -> AppResult<CachedRuntime> {
+    let bytes = read_config_cache_at(config_cache_path(state)).await?;
+    match inspect_cache(state, config, &bytes).await {
+        CacheCompatibility::Verified => Ok(CachedRuntime::Verified(bytes)),
+        CacheCompatibility::Legacy => Ok(CachedRuntime::Legacy(bytes)),
+        CacheCompatibility::Incompatible(reason) => Err(AppError::message(format!(
+            "Cached config provenance check failed: {reason}"
+        ))),
+    }
+}
+
+pub(super) async fn verified_rollback_cache(state: &AppState, config: &Config) -> Option<Vec<u8>> {
+    if !has_config_cache(state) {
+        return None;
+    }
+    match read_compatible_cache(state, config).await {
+        Ok(CachedRuntime::Verified(bytes)) => Some(bytes),
+        Ok(CachedRuntime::Legacy(_)) => {
+            warn!("Unverified legacy cache cannot be used for rollback");
+            None
+        }
+        Err(error) => {
+            warn!(%error, "Ignoring incompatible rollback cache");
+            None
+        }
     }
 }
 
@@ -571,28 +622,14 @@ pub fn has_config_cache(state: &AppState) -> bool {
     config_cache_path(state).exists()
 }
 
-/// 读取缓存内容，用于订阅刷新后的变更比对
-pub async fn read_config_cache(state: &AppState) -> Option<Vec<u8>> {
-    tokio::fs::read(config_cache_path(state)).await.ok()
-}
-
-pub async fn restore_config_from_cache(state: &AppState) -> AppResult<()> {
-    restore_config_from_cache_at(config_cache_path(state), &state.runtime_paths.active_config).await
-}
-
-async fn restore_config_from_cache_at(cache_path: &Path, config_path: &Path) -> AppResult<()> {
-    if !cache_path.exists() {
-        return Err(AppError::message("No cached config available"));
-    }
+async fn read_config_cache_at(cache_path: &Path) -> AppResult<Vec<u8>> {
     let bytes = tokio::fs::read(cache_path)
         .await
-        .map_err(|e| AppError::context("Failed to read config cache", e))?;
+        .map_err(|err| AppError::context("Failed to read config cache", err))?;
     if bytes.is_empty() {
         return Err(AppError::message("Cached config is empty"));
     }
-    write_file_atomic(config_path, &bytes).await?;
-    info!(path = %cache_path.display(), "Restored config from cache");
-    Ok(())
+    Ok(bytes)
 }
 
 /// 配置变更前把当前 config.json 的字节读进内存：回滚 tier 1 材料。
@@ -808,7 +845,7 @@ async fn read_sub_nodes_snapshot_at(path: &Path) -> Option<SubNodesSnapshot> {
 mod tests {
     use super::{
         load_max_multiplier_preference, load_node_select_preference, load_volatile_config_at,
-        persist_effective_node_select, read_sub_nodes_snapshot_at, restore_config_from_cache_at,
+        persist_effective_node_select, read_config_cache_at, read_sub_nodes_snapshot_at,
         restore_runtime_config_bytes_at, save_config_cache_at, save_config_layered,
         save_max_multiplier_preference, save_node_select_preference, save_sub_nodes_snapshot_at,
         save_volatile_to, snapshot_runtime_config_at, SubNodesSnapshot,
@@ -1124,7 +1161,8 @@ mod tests {
         assert!(!temp_dir.join("config.json.tmp").exists());
 
         tokio::fs::write(&config_path, b"bad").await.unwrap();
-        restore_config_from_cache_at(&cache_path, &config_path)
+        let bytes = read_config_cache_at(&cache_path).await.unwrap();
+        restore_runtime_config_bytes_at(&config_path, &bytes)
             .await
             .unwrap();
         assert_eq!(tokio::fs::read(&config_path).await.unwrap(), b"good");
@@ -1358,18 +1396,11 @@ mod tests {
     async fn empty_or_missing_cache_is_rejected() {
         let temp_dir =
             std::env::temp_dir().join(format!("harbor-cache-empty-{}", std::process::id()));
-        let config_path = temp_dir.join("config.json");
         let cache_path = temp_dir.join("config.json.cache");
         tokio::fs::create_dir_all(&temp_dir).await.unwrap();
-
-        assert!(restore_config_from_cache_at(&cache_path, &config_path)
-            .await
-            .is_err());
+        assert!(read_config_cache_at(&cache_path).await.is_err());
         tokio::fs::write(&cache_path, b"").await.unwrap();
-        assert!(restore_config_from_cache_at(&cache_path, &config_path)
-            .await
-            .is_err());
-
+        assert!(read_config_cache_at(&cache_path).await.is_err());
         let _ = tokio::fs::remove_dir_all(&temp_dir).await;
     }
 

@@ -23,10 +23,10 @@ use super::generate::{
     record_fresh_snapshot, FetchedSubscriptions, GenConfigOutcome, SubFetchRetry,
 };
 use super::persist::{
-    has_config_cache, has_sub_nodes_snapshot, persist_effective_node_select, read_config_cache,
-    restore_config_from_cache, restore_runtime_config_bytes, save_config_cache,
-    save_config_layered, save_max_multiplier_preference, save_node_select_preference,
-    snapshot_runtime_config, write_file_atomic,
+    has_config_cache, has_sub_nodes_snapshot, persist_effective_node_select,
+    restore_runtime_config_bytes, save_config_cache, save_config_layered,
+    save_max_multiplier_preference, save_node_select_preference, snapshot_runtime_config,
+    verified_rollback_cache, write_file_atomic,
 };
 use super::warnings::{ALL_SUBS_FAILED, NO_USABLE_MANUAL, NO_USABLE_SUBS, REGION_FALLBACK};
 
@@ -182,7 +182,7 @@ fn next_candidate_path(state: &AppState) -> std::path::PathBuf {
         .join(format!("config.json.next.{}.{}", std::process::id(), id))
 }
 
-async fn validate_prepared_config(state: &Arc<AppState>, bytes: &[u8]) -> AppResult<()> {
+pub(crate) async fn validate_prepared_config(state: &Arc<AppState>, bytes: &[u8]) -> AppResult<()> {
     let candidate = next_candidate_path(state);
     write_file_atomic(&candidate, bytes).await?;
     let result = validate_sing_box_config(state, &candidate).await;
@@ -300,11 +300,34 @@ async fn restore_after_activation_failure(
     }
 }
 
+async fn runtime_checkpoint_bytes(state: &AppState, disk_only: bool) -> AppResult<Option<Vec<u8>>> {
+    let Some(bytes) = read_file_snapshot(&state.runtime_paths.active_config)
+        .await?
+        .filter(|bytes| !bytes.is_empty())
+    else {
+        return Ok(None);
+    };
+    if disk_only {
+        return Ok(Some(bytes));
+    }
+    // A failed cold start can leave an unrelated config.json behind. A child
+    // that later lost readiness can still prove which bytes it last accepted.
+    let digest = super::persist::sha256_hex(&bytes);
+    let confirmed = state
+        .sing_process
+        .lock()
+        .await
+        .as_ref()
+        .and_then(|child| child.confirmed_config_sha256.as_ref())
+        == Some(&digest);
+    Ok(confirmed.then_some(bytes))
+}
+
 async fn activate_running_config(
     state: &Arc<AppState>,
     outcome: &GenConfigOutcome,
 ) -> AppResult<RuntimeUpdate> {
-    let old_runtime = snapshot_runtime_config(state).await;
+    let old_runtime = runtime_checkpoint_bytes(state, false).await?;
     let old_bindings = read_file_snapshot(&state.runtime_paths.node_bindings).await?;
     let was_running = is_sing_box_running(state).await;
 
@@ -345,6 +368,9 @@ async fn activate_running_config(
             // failure recovery may interrupt once, then starts the known-good
             // previous bytes deterministically.
             stop_sing_internal(state).await;
+            if old_runtime.is_none() {
+                return Err(reload_err);
+            }
             let reactivate = start_sing_internal(state).await;
             return match reactivate {
                 Ok(()) => Err(reload_err),

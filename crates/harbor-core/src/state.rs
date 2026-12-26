@@ -288,6 +288,8 @@ pub struct BlockedAccessPort {
 }
 
 pub struct SingBoxProcess {
+    /// The last configuration this child acknowledged and passed readiness probes with.
+    pub(crate) confirmed_config_sha256: Option<String>,
     pub child: tokio::process::Child,
     pub started_at: Instant,
 }

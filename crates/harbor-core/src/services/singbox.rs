@@ -359,6 +359,7 @@ async fn spawn_and_probe_sing_box(
     // untracked; stop_sing_internal then finds it.
     *lock = Some(SingBoxProcess {
         child,
+        confirmed_config_sha256: None,
         started_at: Instant::now(),
     });
     drop(lock);

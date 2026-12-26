@@ -59,9 +59,12 @@ pub async fn get_status(state: Arc<AppState>) -> CommandReply<StatusData> {
     )
 }
 
-fn needs_runtime_recovery(state: &AppState) -> bool {
-    state.lifecycle.snapshot().phase == RuntimePhase::Failed
-        || !state.runtime_paths.active_config.is_file()
+async fn needs_runtime_recovery(state: &AppState) -> bool {
+    if state.lifecycle.snapshot().phase == RuntimePhase::Failed {
+        return true;
+    }
+    !kernel_status(state).await.running
+        && !crate::services::config::active_config_matches_manifest(state).await
 }
 
 async fn extract_runtime_for_recovery(
@@ -136,7 +139,7 @@ pub async fn start_service(state: Arc<AppState>) -> CommandResult {
     // the explicitly stopped state.
     state.lifecycle.request_running(true);
 
-    if needs_runtime_recovery(&state) {
+    if needs_runtime_recovery(&state).await {
         let generation = state.lifecycle.snapshot().generation;
         extract_runtime_for_recovery(&state, generation).await?;
         // The recovery helper fetches subscriptions without this lock and takes

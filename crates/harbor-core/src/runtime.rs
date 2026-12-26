@@ -11,23 +11,20 @@ use crate::error::{AppError, AppResult};
 use crate::models::{Config, RuntimePhase, DEFAULT_PORT};
 use crate::services::{
     config::{
-        cache_compatibility, fetch_sub_nodes_if_current, gen_config_from_nodes, has_config_cache,
+        fetch_sub_nodes_if_current, gen_config_from_nodes, has_config_cache,
         install_prepared_runtime, load_max_multiplier_preference, load_node_select_preference,
         load_volatile_config_at, mark_legacy_cache_used, persist_effective_node_select,
         publish_cached_rule_diagnostics, publish_generation_diagnostics,
-        publish_runtime_multiplier_options, read_sub_nodes_snapshot, refresh_subscriptions,
-        restore_config_from_cache, runtime_config_matches_node_select, save_config_cache,
-        save_max_multiplier_preference, save_node_select_preference, CacheCompatibility,
-        GenConfigOutcome, RefreshEffect, RefreshPolicy, SubFetchRetry, SubSource,
-        ALL_SUBS_FAILED_KEEP_CACHE, ALL_SUBS_FAILED_RETRY, DATA_PLANE_RETRYING,
-        REFRESH_FAILED_KEEP_CACHE, REFRESH_VALIDATION_FAILED, REGION_FALLBACK,
+        publish_runtime_multiplier_options, read_compatible_cache, read_sub_nodes_snapshot,
+        refresh_subscriptions, restore_runtime_config_bytes, runtime_config_matches_node_select,
+        save_config_cache, save_max_multiplier_preference, save_node_select_preference,
+        validate_prepared_config, CachedRuntime, GenConfigOutcome, RefreshEffect, RefreshPolicy,
+        SubFetchRetry, SubSource, ALL_SUBS_FAILED_KEEP_CACHE, ALL_SUBS_FAILED_RETRY,
+        DATA_PLANE_RETRYING, REFRESH_FAILED_KEEP_CACHE, REFRESH_VALIDATION_FAILED, REGION_FALLBACK,
         STARTUP_VALIDATION_RETRY, SUBS_REFRESHING_MANUAL, SUBS_RETRYING_SLOWLY,
     },
     proxy::spawn_restore_last_proxy,
-    singbox::{
-        extract_sing_box_to, is_sing_box_running, start_sing_internal, stop_sing_internal,
-        validate_sing_box_config,
-    },
+    singbox::{extract_sing_box_to, is_sing_box_running, start_sing_internal, stop_sing_internal},
 };
 use crate::state::AppState;
 use crate::VERSION;

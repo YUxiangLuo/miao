@@ -39,6 +39,7 @@ async fn failed_probe_cleanup_keeps_the_watcher_generation_retryable() {
         .expect("spawn dummy child");
     *state.sing_process.lock().await = Some(crate::state::SingBoxProcess {
         child,
+        confirmed_config_sha256: None,
         started_at: Instant::now(),
     });
     while state.lifecycle.snapshot().generation < 4 {
@@ -67,6 +68,7 @@ async fn watcher_exits_when_its_generation_is_stale() {
         .expect("spawn dummy child");
     *state.sing_process.lock().await = Some(crate::state::SingBoxProcess {
         child,
+        confirmed_config_sha256: None,
         started_at: Instant::now(),
     });
     while state.lifecycle.snapshot().generation < 7 {
@@ -130,6 +132,7 @@ async fn reload_keeps_the_existing_process() {
     let pid = child.id().expect("child pid");
     *state.sing_process.lock().await = Some(crate::state::SingBoxProcess {
         child,
+        confirmed_config_sha256: None,
         started_at: Instant::now(),
     });
     while state.lifecycle.snapshot().generation < 7 {
@@ -190,6 +193,7 @@ async fn spawn_and_probe_refuses_to_overwrite_a_live_child() {
         .expect("spawn dummy child");
     *state.sing_process.lock().await = Some(crate::state::SingBoxProcess {
         child,
+        confirmed_config_sha256: None,
         started_at: Instant::now(),
     });
     while state.lifecycle.snapshot().generation < 1 {

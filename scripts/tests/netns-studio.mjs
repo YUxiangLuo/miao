@@ -325,6 +325,30 @@ if (role === '--upstream') {
     startNode(0, 'node-a-detour-restored')
     await until(() => { try { return http('employee-b', '1.1.1.2') === 'employee-b' } catch { return false } }, 'SOCKS detour did not recover with its upstream')
     console.log('PASS file-configured SOCKS5 detour carries TCP/UDP/DNS, survives saves, and blocks when its upstream fails')
+    for (const mode of ['rule', 'global']) {
+      if (mode === 'global') await api('route-mode', { route_mode: mode })
+      const assign = (strategy, target) => api('terminals/assign', { ip: '192.168.50.102', mode: strategy, target })
+      for (const [strategy, target, exit, address] of [
+        ['direct', undefined, 'direct', '1.1.1.3'],
+        ['dedicated', 'employee-b', 'employee-b', '1.1.1.11'],
+      ]) {
+        await assign(strategy, target)
+        assert.equal(http('employee-b', '1.1.1.2'), exit)
+        assert.equal(udp('employee-b', '1.1.1.2'), exit)
+        assert.deepEqual(dns('employee-b', 'seat-policy.example'), { rcode: 0, answer: address })
+      }
+      await assign('block_overseas')
+      blockedHttp('employee-b')
+      const datagram = Bun.spawnSync(['ip', 'netns', 'exec', 'employee-b', '/run/bun', '/run/netns-studio.mjs', '--udp', '1.1.1.2'])
+      assert.notEqual(datagram.exitCode, 0, 'a blocked UDP request must not reach any exit')
+      assert.deepEqual(dns('employee-b', 'seat-policy.example'), { rcode: 5, answer: null })
+      assert.deepEqual(dns('employee-b', 'isolated-review.example'), { rcode: 5, answer: null })
+      if (mode === 'rule' && domesticFirst) {
+        assert.equal(http('employee-b', '223.5.5.6'), 'direct')
+        assert.deepEqual(dns('employee-b', 'www.qq.com'), { rcode: 0, answer: '1.1.1.3' })
+      }
+      console.log(`PASS ${mode} seat direct, dedicated and block policies agree for TCP, UDP and DNS`)
+    }
     console.log(domesticFirst ? 'STUDIO GATEWAY PASS' : 'CUSTOM-FIRST GATEWAY DNS CACHE PASS')
   } catch (error) {
     for (const path of logs) if (existsSync(path)) console.error(`${path}\n${readFileSync(path, 'utf8').split('\n').slice(-35).join('\n')}`)

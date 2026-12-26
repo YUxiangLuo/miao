@@ -11,6 +11,7 @@ mod tests;
 
 #[cfg(all(test, unix))]
 pub use apply::apply_config_change;
+pub(crate) use apply::validate_prepared_config;
 pub use apply::{
     apply_disabled_nodes, apply_max_multiplier, apply_node_select, apply_route_mode,
     edit_subscriptions, install_prepared_runtime, refresh_subscriptions,
@@ -22,13 +23,15 @@ pub use generate::{
     known_rule_targets, publish_cached_rule_diagnostics, publish_generation_diagnostics,
     publish_runtime_multiplier_options, subscription_source_id, GenConfigOutcome, SubFetchRetry,
 };
+#[cfg(all(test, unix))]
+pub use persist::{cache_compatibility, CacheCompatibility};
 pub use persist::{
-    cache_compatibility, has_config_cache, load_max_multiplier_preference,
-    load_node_select_preference, load_volatile_config_at, mark_legacy_cache_used,
-    persist_effective_node_select, read_sub_nodes_snapshot, restore_config_from_cache,
-    save_config_cache, save_max_multiplier_preference, save_node_select_preference,
-    save_scheduled_refresh, save_terminals, CacheCompatibility, SubNodesReadModel,
+    has_config_cache, load_max_multiplier_preference, load_node_select_preference,
+    load_volatile_config_at, mark_legacy_cache_used, persist_effective_node_select,
+    read_sub_nodes_snapshot, save_config_cache, save_max_multiplier_preference,
+    save_node_select_preference, save_scheduled_refresh, save_terminals, SubNodesReadModel,
 };
+pub(crate) use persist::{read_compatible_cache, restore_runtime_config_bytes, CachedRuntime};
 #[cfg(test)]
 pub use persist::{save_sub_nodes_snapshot, SubNodesSnapshot};
 pub use region::runtime_config_matches_node_select;
@@ -43,4 +46,4 @@ pub use warnings::{
 pub use apply::regenerate_preserving_service_state;
 
 pub(crate) use apply::ConfigEdit;
-pub(crate) use persist::write_file_atomic;
+pub(crate) use persist::{active_config_matches_manifest, write_file_atomic};

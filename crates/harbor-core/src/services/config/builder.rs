@@ -157,7 +157,6 @@ pub(super) fn block_rules_with_missing_outbound(
 struct ParsedCustomRule {
     raw: String,
     value: serde_json::Value,
-    blocked: bool,
 }
 
 /// Keep the raw compatibility format alongside its parsed value throughout
@@ -182,7 +181,6 @@ impl ParsedCustomRules {
                     Ok(value) => Some(ParsedCustomRule {
                         raw: raw.clone(),
                         value,
-                        blocked: false,
                     }),
                     Err(err) => {
                         warn!(rule = %raw, error = %err, "Failed to parse custom rule");
@@ -254,7 +252,6 @@ fn block_parsed_rules_with_missing_outbound(
                 value.remove(*key);
             }
             value.insert("action".to_string(), serde_json::json!("reject"));
-            rule.blocked = true;
         }
         kept.push(rule);
     }
@@ -572,7 +569,9 @@ fn classify_custom_dns_rule(parsed_rule: &ParsedCustomRule) -> CustomDnsRuleMirr
     let Some(rule) = parsed_rule.value.as_object() else {
         return CustomDnsRuleMirror::NotMirrorable;
     };
-    if parsed_rule.blocked {
+    // Explicit rejects (including block_overseas) and missing-node rejects
+    // have identical DNS semantics for matchers that fully map to DNS.
+    if rule.get("action").and_then(serde_json::Value::as_str) == Some("reject") {
         return match mirrored_dns_matchers(rule) {
             Some(matchers) => CustomDnsRuleMirror::Reject(matchers),
             None => CustomDnsRuleMirror::NotMirrorable,

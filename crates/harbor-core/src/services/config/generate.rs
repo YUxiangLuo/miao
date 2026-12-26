@@ -681,6 +681,27 @@ fn filter_informational_fetched_nodes(nodes: Vec<FetchedNode>) -> Vec<FetchedNod
         .collect()
 }
 
+/// Preserve every referenced name even when its target is temporarily absent.
+/// Existing identity bindings can still reclaim their own name.
+fn reserved_targets(
+    config: &Config,
+    rules: &ParsedCustomRules,
+    manual: &[serde_json::Value],
+) -> Vec<String> {
+    let mut tags = rules.outbound_tags();
+    for name in config
+        .access_ports
+        .iter()
+        .map(|ap| ap.outbound.as_str())
+        .chain(manual.iter().filter_map(|node| node["detour"].as_str()))
+    {
+        if !matches!(name, "" | "proxy" | "direct" | "reject") {
+            push_unique_tag(&mut tags, name.to_string());
+        }
+    }
+    tags
+}
+
 /// Build a candidate without mutating the active runtime file or diagnostics.
 async fn build_prepared(
     config: &Config,
@@ -707,16 +728,7 @@ async fn build_prepared(
     let available_multipliers: BTreeSet<_> =
         metadata.iter().filter_map(|meta| meta.multiplier).collect();
     let parsed_rules = ParsedCustomRules::parse(&config.custom_rules);
-    let mut reserved_rule_tags = parsed_rules.outbound_tags();
-    for ap in &config.access_ports {
-        if ap.outbound != "proxy"
-            && ap.outbound != "direct"
-            && ap.outbound != "reject"
-            && !reserved_rule_tags.contains(&ap.outbound)
-        {
-            reserved_rule_tags.push(ap.outbound.clone());
-        }
-    }
+    let reserved_rule_tags = reserved_targets(config, &parsed_rules, &my_outbounds);
     let (final_node_names, final_outbounds, node_bindings) =
         assign_subscription_tags(state, &my_names, &reserved_rule_tags, nodes).await;
 
@@ -869,25 +881,10 @@ fn push_unique_tag(tags: &mut Vec<String>, tag: String) {
 /// 自定义规则可选的节点目标:手动节点(配置直读)+ 订阅节点(最近一次生成的运行时配置)。
 /// 仅供规则校验给出友好报错,最终正确性由 sing-box check 保证。
 pub async fn known_rule_targets(config: &Config, state: &AppState) -> Vec<String> {
-    use crate::services::node_parser::parse_node_json;
-
-    let mut tags: Vec<String> = Vec::new();
-    for node_str in &config.nodes {
-        if let Ok((info, _)) = parse_node_json(node_str) {
-            push_unique_tag(&mut tags, info.tag);
-        }
-    }
-
-    // Existing rules reserve their target even while the node is absent. This
-    // is the fail-closed fallback when node-bindings.json is missing or invalid:
-    // a future same-name node must not silently inherit a dormant rule.
-    for tag in ParsedCustomRules::parse(&config.custom_rules).outbound_tags() {
+    let (manual, mut tags) = collect_manual_outbounds(config);
+    let rules = ParsedCustomRules::parse(&config.custom_rules);
+    for tag in reserved_targets(config, &rules, &manual) {
         push_unique_tag(&mut tags, tag);
-    }
-    for ap in &config.access_ports {
-        if ap.outbound != "proxy" && ap.outbound != "direct" && ap.outbound != "reject" {
-            push_unique_tag(&mut tags, ap.outbound.clone());
-        }
     }
 
     let runtime_config_path = &state.runtime_paths.active_config;
@@ -1475,3 +1472,86 @@ mod tests {
 #[cfg(test)]
 #[path = "generate_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+mod review_binding {
+    use super::*;
+    use serde_json::json;
+    fn node(tag: &str, host: &str) -> serde_json::Value {
+        json!({"type":"trojan","tag":tag,"server":host,"server_port":443,"password":"fixture","tls":{"enabled":true}})
+    }
+    #[tokio::test]
+    async fn review_missing_detour_not_replaced_by_unrelated_subscription() {
+        let mut client = node("seat-exit", "exit.example");
+        client["detour"] = json!("old-jump");
+        let config = Config {
+            nodes: vec![
+                node("backup", "backup.example").to_string(),
+                client.to_string(),
+            ],
+            subs: vec!["https://feed.invalid/".into()],
+            custom_rules: vec![
+                json!({"source_ip_cidr":"192.0.2.77/32","outbound":"seat-exit"}).to_string(),
+            ],
+            ..Default::default()
+        };
+        let state = crate::test_support::app_state(config.clone());
+        let missing = build_prepared(&config, &state, vec![]).await.unwrap();
+        assert_eq!(missing.skipped_rules.len(), 1);
+        let after = build_prepared(
+            &config,
+            &state,
+            vec![FetchedNode {
+                source_id: subscription_source_id(&config.subs[0]),
+                name: "old-jump".into(),
+                outbound: node("old-jump", "unrelated.example"),
+            }],
+        )
+        .await
+        .unwrap();
+        let generated: serde_json::Value = serde_json::from_slice(&after.bytes).unwrap();
+        assert_eq!(after.skipped_rules.len(), 1);
+        assert_eq!(
+            generated["outbounds"][0]["outbounds"],
+            json!(["backup", "old-jump (2)"])
+        );
+        assert!(known_rule_targets(&config, &state)
+            .await
+            .iter()
+            .any(|name| name == "old-jump"));
+        for key in ["route", "dns"] {
+            assert!(generated[key]["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(
+                    |rule| rule["source_ip_cidr"] == "192.0.2.77/32" && rule["action"] == "reject"
+                ));
+        }
+    }
+
+    #[tokio::test]
+    async fn review_explicit_seat_reject_does_not_fall_through_in_dns() {
+        let config = Config {
+            nodes: vec![node("backup", "backup.example").to_string()],
+            custom_rules: vec![
+                json!({"source_ip_cidr":"192.0.2.77/32","action":"reject"}).to_string(),
+                json!({"domain_suffix":"shop.example","outbound":"backup"}).to_string(),
+            ],
+            ..Default::default()
+        };
+        let state = crate::test_support::app_state(config.clone());
+        let outcome = build_prepared(&config, &state, vec![]).await.unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&outcome.bytes).unwrap();
+        let targets = |key: &str| {
+            doc[key]["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r.get("source_ip_cidr").is_some() && r["action"] == "reject")
+                .count()
+        };
+        assert_eq!(targets("route"), 1);
+        assert_eq!(targets("dns"), 1);
+    }
+}

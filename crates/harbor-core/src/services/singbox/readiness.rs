@@ -120,7 +120,16 @@ pub(super) async fn wait_for_ready(
     #[cfg(test)]
     let mut probe = tests::ReadyProbe;
 
-    wait_with_activation(state, generation, operation, &mut probe, Some(activation)).await
+    wait_with_activation(state, generation, operation, &mut probe, Some(activation)).await?;
+    let mut slot = state.sing_process.lock().await;
+    if !start_still_current(state, generation) {
+        return Err(AppError::message(operation.cancelled()));
+    }
+    let process = slot
+        .as_mut()
+        .ok_or_else(|| AppError::message(operation.missing_process_error()))?;
+    process.confirmed_config_sha256 = Some(activation.config_sha256().to_owned());
+    Ok(())
 }
 
 async fn check_process(state: &AppState, generation: u64, operation: Operation) -> AppResult<u32> {
