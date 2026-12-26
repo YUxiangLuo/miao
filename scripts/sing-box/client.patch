@@ -25,7 +25,7 @@ index 42182c2..1747436 100644
  	hysteria2.RegisterOutbound(registry)
  }
 diff --git a/include/registry.go b/include/registry.go
-index fbb398d..76a1b30 100644
+index 6738e41..ad26973 100644
 --- a/include/registry.go
 +++ b/include/registry.go
 @@ -13,36 +13,19 @@ import (
@@ -96,7 +96,7 @@ index fbb398d..76a1b30 100644
  	return registry
  }
  
-@@ -83,92 +44,40 @@ func OutboundRegistry() *outbound.Registry {
+@@ -83,95 +44,40 @@ func OutboundRegistry() *outbound.Registry {
  	registry := outbound.NewRegistry()
  
  	direct.RegisterOutbound(registry)
@@ -131,6 +131,8 @@ index fbb398d..76a1b30 100644
 -	registry := endpoint.NewRegistry()
 -
 -	registerWireGuardEndpoint(registry)
+-	registerIKEv2Endpoints(registry)
+-	registerSSTPEndpoints(registry)
 -	registerOpenConnectEndpoint(registry)
 -	registerOpenVPNEndpoints(registry)
 -	masque.RegisterEndpoint(registry)
@@ -156,6 +158,8 @@ index fbb398d..76a1b30 100644
 -	registerQUICTransports(registry)
 -	registerDHCPTransport(registry)
 -	registerTailscaleTransport(registry)
+-	registerIKEv2DNSTransport(registry)
+-	registerSSTPDNSTransport(registry)
 -	registerOpenConnectDNSTransport(registry)
 -	registerOpenVPNDNSTransport(registry)
 -
@@ -171,10 +175,9 @@ index fbb398d..76a1b30 100644
 -
 -	registerQUICServices(registry)
 -	registerDERPService(registry)
--	registerCCMService(registry)
--	registerOCMService(registry)
 -	registerOOMKillerService(registry)
 -	registerUSBIPServices(registry)
+-	registerStubForRemovedServices(registry)
 -
 -	return registry
 +	return service.NewRegistry()
@@ -192,3 +195,16 @@ index fbb398d..76a1b30 100644
  }
  
  func registerStubForRemovedInbounds(registry *inbound.Registry) {
+@@ -188,12 +94,3 @@ func registerStubForRemovedOutbounds(registry *outbound.Registry) {
+ 		return nil, E.New("WireGuard outbound is deprecated in sing-box 1.11.0 and removed in sing-box 1.13.0, use WireGuard endpoint instead")
+ 	})
+ }
+-
+-func registerStubForRemovedServices(registry *service.Registry) {
+-	service.Register[option.StubOptions](registry, C.TypeCCM, func(ctx context.Context, logger log.ContextLogger, tag string, options option.StubOptions) (adapter.Service, error) {
+-		return nil, E.New("CCM service is removed in sing-box 1.14.10")
+-	})
+-	service.Register[option.StubOptions](registry, C.TypeOCM, func(ctx context.Context, logger log.ContextLogger, tag string, options option.StubOptions) (adapter.Service, error) {
+-		return nil, E.New("OCM service is removed in sing-box 1.14.10")
+-	})
+-}

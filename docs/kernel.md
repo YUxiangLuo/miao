@@ -23,7 +23,7 @@
 ## 补丁与回归
 
 - **激活回执（[harbor_activation.go](../scripts/sing-box/harbor_activation.go)）**：父进程在启动或 Unix SIGHUP 前写入唯一请求 ID 与配置 SHA-256；内核在读配置前捕获请求，校验实际读取字节，并仅在实例 `Start()` 成功后原子发布带 PID 的回执。控制面须同时校验回执、进程存活与 TUN/Clash 健康。回归见 [harbor_activation_test.go](../scripts/sing-box/tests/harbor_activation_test.go) 与 [harbor_activation_unix_test.go](../scripts/sing-box/tests/harbor_activation_unix_test.go)。
-- **Context 隔离回归（[harbor_context_test.go](../scripts/sing-box/tests/harbor_context_test.go)）**：验证上游 `create` / `check` 均通过 `service.ExtendContext(globalCtx)` 隔离可变注册表，避免 SIGHUP 重载串用 manager。
+- **[Context 隔离回归](../scripts/sing-box/tests/harbor_context_test.go)**。上游 `run` 在启动和每次 SIGHUP 重载时分别创建独立上下文，附带弃用提示收集器。Harbor 将同一轮的上下文传给配置读取、合并和 `create`。`check` 在构造校验实例时单独隔离服务注册表，避免不同实例共用可变的 manager。
 
 ## 构建与嵌入
 
@@ -42,7 +42,7 @@
 | `sing-box-<target>` / `sing-box-windows-amd64.exe` | 原始内核（供本地校验） |
 | 同名 `.zst` | 嵌入 Rust 二进制的 Zstd level 19 压缩数据 |
 | 同名 `.meta.json` | 源码、工具链、能力、补丁哈希、压缩前后体积与 SHA-256 |
-| `sing-box-host` | 未裁剪宿主规则编译器（不嵌入成品） |
+| `sing-box-host` | Linux 构建规则时保留的未裁剪宿主程序，用于编译规则和运行 `netns` 测试服务端。与客户端来自同一上游提交，不嵌入成品。`--kernel-only` 会跳过更新该文件 |
 
 资源更新后须[重编 Harbor](development.md#本地构建与生产部署)。运行启动时以纯 Rust 流式解压到临时文件并校验完整帧、体积与 SHA-256 后原子替换（8 MiB 解码窗口）；失败保留旧内核。
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/service"
@@ -14,7 +15,7 @@ import (
 
 // No listeners, TUN, subscription credentials, or remote connections. A check
 // constructs an AnyTLS outbound but deliberately never initializes its client.
-func harborContextFixture(t *testing.T) option.Options {
+func harborContextFixture(t *testing.T) (context.Context, option.Options) {
 	t.Helper()
 	previousCtx, previousPaths, previousDirs := globalCtx, configPaths, configDirectories
 	t.Cleanup(func() {
@@ -33,11 +34,12 @@ func harborContextFixture(t *testing.T) option.Options {
 		t.Fatal(err)
 	}
 	configPaths, configDirectories = []string{path}, nil
-	options, err := readConfigAndMerge()
+	ctx := deprecated.ContextWithCollector(service.ExtendContext(globalCtx))
+	options, err := readConfigAndMerge(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return options
+	return ctx, options
 }
 
 func TestHarborCheckIsolatesServiceRegistry(t *testing.T) {
@@ -51,8 +53,8 @@ func TestHarborCheckIsolatesServiceRegistry(t *testing.T) {
 }
 
 func TestHarborCreateIsolatesServiceRegistry(t *testing.T) {
-	options := harborContextFixture(t)
-	instance, cancel, err := create(options)
+	ctx, options := harborContextFixture(t)
+	instance, cancel, err := create(ctx, options)
 	if err != nil {
 		t.Fatal(err)
 	}

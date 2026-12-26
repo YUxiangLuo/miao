@@ -112,9 +112,10 @@ echo "==> Testing upstream isolation and recording client capabilities..."
 GOOS="$host_goos" GOARCH="$host_goarch" HARBOR_REGISTRY_SNAPSHOT="$registry_snapshot" HARBOR_CAPTURE_REGISTRIES=1 \
   "${go_command[@]}" test -mod=readonly -tags "$build_tags" ./cmd/sing-box -run '^TestHarbor' -count=20
 
-host_bin="$artifacts/sing-box-host"
-if [[ "$host_goos" == windows ]]; then host_bin="$artifacts/sing-box-host.exe"; fi
 if [[ "$build_rules" == true ]]; then
+  # Linux netns tests need the untrimmed server from the same source revision.
+  host_bin="$artifacts/sing-box-host"
+  if [[ "$host_goos" == windows ]]; then host_bin="$TMP_DIR/sing-box-host.exe"; fi
   echo "==> Building host sing-box ($host_goos/$host_goarch) for rule compilation..."
   GOOS="$host_goos" GOARCH="$host_goarch" "${go_command[@]}" build "${build_flags[@]}" -o "$(native_path "$host_bin")" ./cmd/sing-box
 fi
@@ -163,8 +164,6 @@ if [[ "$build_rules" == true ]]; then
   bun "$(native_path "$ROOT_DIR/scripts/lib/release-artifacts.mjs")" rules "$(native_path "$artifacts")" "$sing_geoip_ref" "$direct_rules_ref"
 fi
 
-# Do not leave the temporary host rule compiler in embedded/.
-rm -f "$host_bin"
 # Publish only after both the kernel and rules have built successfully.
 cp "$artifacts/"* "$EMBEDDED_DIR/"
 

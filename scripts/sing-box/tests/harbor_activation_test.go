@@ -39,7 +39,7 @@ func TestHarborActivationRejectsMismatchedConfigAndKeepsCapturedRequest(t *testi
 	configPaths, configDirectories = []string{filepath.Join(directory, "config.json")}, nil
 	config := `{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`
 	harborWriteActivation(t, directory, "first", config)
-	_, first, err := readHarborConfig()
+	_, first, err := readHarborConfig(globalCtx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestHarborActivationRejectsMismatchedConfigAndKeepsCapturedRequest(t *testi
 	if err = os.WriteFile(configPaths[0], []byte(config+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = readHarborConfig(); err == nil {
+	if _, _, err = readHarborConfig(globalCtx); err == nil {
 		t.Fatal("mismatched config hash accepted")
 	}
 }

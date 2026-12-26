@@ -31,15 +31,17 @@ replaceExactlyOnce('cmd.go', 'Use:              "sing-box",', 'Use:             
 replaceExactlyOnce('cmd_version.go', '"sing-box version "', '"harbor-kernel version "')
 
 copyFileSync(fileURLToPath(new URL('./harbor_activation.go', import.meta.url)), join(target, 'harbor_activation.go'))
+// Keep the upstream per-instance context for parsing, merging and startup.
+const newContext = 'deprecated.ContextWithCollector(service.ExtendContext(globalCtx))'
 replaceExactlyOnce('cmd_run.go',
-  'func run() error {\n\toptionsList, err := readConfig()',
-  'func run() error {\n\toptionsList, activation, err := readHarborConfig()')
+  `\tctx := ${newContext}\n\toptionsList, err := readConfig(ctx)`,
+  `\tctx := ${newContext}\n\toptionsList, activation, err := readHarborConfig(ctx)`)
 replaceExactlyOnce('cmd_run.go',
   '\t\truntimeDebug.FreeOSMemory()',
   '\t\tif err = activation.publish(); err != nil {\n\t\t\tcancel()\n\t\t\tinstance.Close()\n\t\t\treturn err\n\t\t}\n\t\truntimeDebug.FreeOSMemory()')
 replaceExactlyOnce('cmd_run.go',
-  '\t\toptions, err = readConfigAndMerge()',
-  '\t\toptionsList, activation, err = readHarborConfig()\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\toptions, err = mergeOptionsList(optionsList)')
+  `\t\tctx = ${newContext}\n\t\toptions, err = readConfigAndMerge(ctx)`,
+  `\t\tctx = ${newContext}\n\t\toptionsList, activation, err = readHarborConfig(ctx)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\toptions, err = mergeOptionsList(ctx, optionsList)`)
 
 for (const name of ['harbor_context_test.go', 'harbor_registry_test.go', 'harbor_config_test.go', 'harbor_activation_test.go', 'harbor_activation_unix_test.go']) {
   copyFileSync(fileURLToPath(new URL(`./tests/${name}`, import.meta.url)), join(target, name))

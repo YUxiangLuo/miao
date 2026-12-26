@@ -3,6 +3,7 @@ package main
 // Harbor's parent/child activation protocol is deliberately separate from Clash
 // health: the previous instance can remain healthy during a slow reload check.
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,7 +23,7 @@ type harborActivation struct {
 	directory string
 }
 
-func readHarborConfig() ([]*OptionsEntry, *harborActivation, error) {
+func readHarborConfig(ctx context.Context) ([]*OptionsEntry, *harborActivation, error) {
 	// Capture ownership BEFORE reading configuration. A newer parent's request
 	// cannot be acknowledged by an older create() still finishing its startup.
 	var activation *harborActivation
@@ -40,7 +41,7 @@ func readHarborConfig() ([]*OptionsEntry, *harborActivation, error) {
 			return nil, nil, fmt.Errorf("invalid activation request")
 		}
 	}
-	entries, err := readConfig()
+	entries, err := readConfig(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
