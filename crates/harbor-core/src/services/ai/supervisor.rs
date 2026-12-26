@@ -17,7 +17,7 @@ use serde_json::{json, Value as JsonValue};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast, oneshot, Mutex};
 use tokio::task::JoinHandle;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use super::{
     secret::{self, DEEPSEEK_API_BASE_URL},
@@ -68,6 +68,7 @@ struct CompanionEndpoint {
 }
 
 struct RunningCompanion {
+    retire_after_turn: bool,
     generation: u64,
     child: tokio::process::Child,
     endpoint: CompanionEndpoint,
@@ -265,34 +266,74 @@ impl AiSupervisor {
         self.ensure_loopback_bridge(state).await.unwrap()
     }
 
-    async fn live_endpoint(&self) -> Option<CompanionEndpoint> {
-        let mut lock = self.process.lock().await;
-        if let Some(proc) = &mut *lock {
-            match proc.child.try_wait() {
-                Ok(None) => return Some(proc.endpoint.clone()),
-                _ => {
-                    cleanup_dead_companion(self, lock.take());
+    pub async fn save_key(&self, path: &Path, key: &str) -> AppResult<String> {
+        let mut slot = self.process.lock().await;
+        let masked = secret::save_api_key(path, key).await?;
+        if let Some(proc) = slot.as_mut() {
+            // The handshake is the only way to supply a key. Let the current
+            // turn finish, but do not admit another one on this process.
+            proc.retire_after_turn = true;
+            if !self.is_active_turn()
+                && self
+                    .fetch_companion_session(&proc.endpoint)
+                    .await
+                    .is_ok_and(|s| !s.running)
+            {
+                if let Some(proc) = slot.take() {
+                    terminate_companion(self, proc).await;
                 }
             }
         }
+        Ok(masked)
+    }
+
+    pub async fn delete_key(&self, path: &Path) -> AppResult<()> {
+        let mut slot = self.process.lock().await;
+        secret::delete_api_key(path).await?;
+        if let Some(proc) = slot.take() {
+            terminate_companion(self, proc).await;
+        }
+        Ok(())
+    }
+
+    fn live_endpoint(&self, slot: &mut Option<RunningCompanion>) -> Option<CompanionEndpoint> {
+        let proc = slot.as_mut()?;
+        if matches!(proc.child.try_wait(), Ok(None)) {
+            return Some(proc.endpoint.clone());
+        }
+        cleanup_dead_companion(self, slot.take());
         None
     }
 
+    #[cfg(test)]
     async fn ensure_running(&self, state: &Arc<AppState>) -> Result<CompanionEndpoint, String> {
-        let mut lock = self.process.lock().await;
+        let mut slot = self.process.lock().await;
+        self.ensure_running_locked(state, &mut slot).await
+    }
+
+    // The caller retains the slot until the companion acknowledges the request.
+    // A key change, clear, or idle timeout cannot intervene after admission.
+    async fn ensure_running_locked(
+        &self,
+        state: &Arc<AppState>,
+        slot: &mut Option<RunningCompanion>,
+    ) -> Result<CompanionEndpoint, String> {
         if state.lifecycle.is_shutting_down() {
             return Err("服务正在关闭".to_string());
         }
 
-        if let Some(proc) = &mut *lock {
-            match proc.child.try_wait() {
-                Ok(None) => {
-                    self.touch();
-                    return Ok(proc.endpoint.clone());
-                }
-                _ => {
-                    cleanup_dead_companion(self, lock.take());
-                }
+        if let Some(endpoint) = self.live_endpoint(slot) {
+            if !slot.as_ref().is_some_and(|proc| proc.retire_after_turn) {
+                self.touch();
+                return Ok(endpoint);
+            }
+            // Events can lag or reconnect. Confirm the boundary with the
+            // companion before stopping it or accepting a new prompt.
+            if self.fetch_companion_session(&endpoint).await?.running {
+                return Err("密钥已更新，当前对话结束后可继续发送".to_string());
+            }
+            if let Some(proc) = slot.take() {
+                terminate_companion(self, proc).await;
             }
         }
 
@@ -444,7 +485,8 @@ impl AiSupervisor {
             "Spawned on-demand harbor-ai companion process"
         );
 
-        *lock = Some(RunningCompanion {
+        *slot = Some(RunningCompanion {
+            retire_after_turn: false,
             generation,
             child,
             endpoint: endpoint.clone(),
@@ -456,7 +498,8 @@ impl AiSupervisor {
     }
 
     pub async fn get_session(&self, state: &Arc<AppState>) -> Result<AiSessionState, String> {
-        if let Some(endpoint) = self.live_endpoint().await {
+        let mut slot = self.process.lock().await;
+        if let Some(endpoint) = self.live_endpoint(&mut slot) {
             let _guard = InFlightGuard::enter(self);
             return self.fetch_companion_session(&endpoint).await;
         }
@@ -473,7 +516,7 @@ impl AiSupervisor {
         // pre-redaction database or its projection, even to display history. Wake
         // harbor-ai once if credentials and binary are available so WAL recovers.
         if state.runtime_paths.ai_db.exists() {
-            if let Ok(endpoint) = self.ensure_running(state).await {
+            if let Ok(endpoint) = self.ensure_running_locked(state, &mut slot).await {
                 let _guard = InFlightGuard::enter(self);
                 return self.fetch_companion_session(&endpoint).await;
             }
@@ -497,9 +540,12 @@ impl AiSupervisor {
             let text = resp.text().await.unwrap_or_default();
             return Err(extract_error_message(&text, "读取 AI 会话失败"));
         }
-        resp.json::<AiSessionState>()
+        let session = resp
+            .json::<AiSessionState>()
             .await
-            .map_err(|err| format!("解析 AI 会话状态失败: {err}"))
+            .map_err(|err| format!("解析 AI 会话状态失败: {err}"))?;
+        self.active_turn.store(session.running, Ordering::Relaxed);
+        Ok(session)
     }
 
     pub async fn send_message(
@@ -510,7 +556,8 @@ impl AiSupervisor {
         if req.prompt.trim().is_empty() {
             return Err("消息内容不能为空".to_string());
         }
-        let endpoint = self.ensure_running(state).await?;
+        let mut slot = self.process.lock().await;
+        let endpoint = self.ensure_running_locked(state, &mut slot).await?;
         let _guard = InFlightGuard::enter(self);
         self.active_turn.store(true, Ordering::Relaxed);
 
@@ -547,7 +594,8 @@ impl AiSupervisor {
         if req.approval_id.trim().is_empty() {
             return Err("approval_id 不能为空".to_string());
         }
-        let endpoint = self.ensure_running(state).await?;
+        let mut slot = self.process.lock().await;
+        let endpoint = self.ensure_running_locked(state, &mut slot).await?;
         let _guard = InFlightGuard::enter(self);
         if req.approved {
             self.active_turn.store(true, Ordering::Relaxed);
@@ -579,7 +627,8 @@ impl AiSupervisor {
     }
 
     pub async fn stop_turn(&self) -> Result<(), String> {
-        if let Some(endpoint) = self.live_endpoint().await {
+        let mut slot = self.process.lock().await;
+        if let Some(endpoint) = self.live_endpoint(&mut slot) {
             let _guard = InFlightGuard::enter(self);
             let _ = self
                 .http_client
@@ -714,94 +763,145 @@ async fn terminate_companion(sup: &AiSupervisor, mut proc: RunningCompanion) {
     }));
 }
 
+// The companion emits one JSON object per data line. HTTP chunks may split
+// anywhere, including in the middle of a code point or a CRLF delimiter.
+const MAX_EVENT_LINE: usize = 8 * 1024 * 1024;
+
+#[derive(Default)]
+struct EventLines {
+    pending: Vec<u8>,
+    discarding: bool,
+}
+
+impl EventLines {
+    fn push(&mut self, chunk: &[u8], mut deliver: impl FnMut(&str)) -> bool {
+        let mut gap = false;
+        for part in chunk.split_inclusive(|byte| *byte == b'\n') {
+            if !self.discarding {
+                if part.len() > MAX_EVENT_LINE - self.pending.len() {
+                    self.discarding = true;
+                    gap = true;
+                } else {
+                    self.pending.extend_from_slice(part);
+                }
+            }
+            if !part.ends_with(b"\n") {
+                continue;
+            }
+            if !self.discarding {
+                match std::str::from_utf8(&self.pending) {
+                    Ok(line) => {
+                        if let Some(data) = line
+                            .strip_prefix("data:")
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            deliver(data);
+                        }
+                    }
+                    Err(_) => gap = true,
+                }
+            }
+            self.pending.clear();
+            self.discarding = false;
+        }
+        gap
+    }
+}
+
+impl AiSupervisor {
+    fn relay_event(&self, data: &str) {
+        let Ok(parsed) = serde_json::from_str::<JsonValue>(data) else {
+            self.broadcast_event(&json!({"type":"resync_required"}));
+            return;
+        };
+        let running = match parsed.get("type").and_then(JsonValue::as_str) {
+            Some("turn_started") => Some(true),
+            Some("turn_finished" | "turn_parked" | "turn_failed" | "turn_stopped") => Some(false),
+            Some("session_snapshot") => parsed
+                .pointer("/session/running")
+                .and_then(JsonValue::as_bool),
+            _ => None,
+        };
+        if let Some(running) = running {
+            self.active_turn.store(running, Ordering::Relaxed);
+        }
+        self.touch();
+        let _ = self.events_tx.send(data.to_string());
+    }
+
+    async fn resync_relay(&self, endpoint: &CompanionEndpoint) {
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            self.fetch_companion_session(endpoint),
+        )
+        .await
+        {
+            Ok(Ok(session)) => {
+                self.broadcast_event(&json!({"type":"session_snapshot", "session": session}))
+            }
+            _ => self.broadcast_event(&json!({"type":"resync_required"})),
+        }
+    }
+}
+
 fn spawn_event_relay(
     state: Arc<AppState>,
     endpoint: CompanionEndpoint,
     generation: u64,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let resp = match client
-            .get(format!("{}/events", endpoint.ai_url))
-            .header(INTERNAL_TOKEN_HEADER, &endpoint.token)
-            .send()
-            .await
-        {
-            Ok(r) if r.status().is_success() => r,
-            Ok(r) => {
-                warn!(
-                    status = r.status().as_u16(),
-                    "harbor-ai SSE relay returned non-200"
-                );
-                return;
-            }
-            Err(err) => {
-                debug!(error = %err, "harbor-ai SSE relay connection ended");
-                return;
-            }
-        };
-
-        let mut buffer = String::new();
-        let mut stream = resp.bytes_stream();
-        while let Some(Ok(chunk)) = stream.next().await {
-            let Ok(text) = std::str::from_utf8(&chunk) else {
-                continue;
-            };
-            buffer.push_str(text);
-            while let Some(newline_idx) = buffer.find('\n') {
-                let mut line = buffer.drain(..=newline_idx).collect::<String>();
-                if line.ends_with('\n') {
-                    line.pop();
-                }
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-                let Some(data) = line.strip_prefix("data:") else {
-                    continue;
-                };
-                let trimmed = data.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                state.ai.supervisor.touch();
-                if let Ok(parsed) = serde_json::from_str::<JsonValue>(trimmed) {
-                    match parsed.get("type").and_then(JsonValue::as_str) {
-                        Some("turn_started") => {
-                            state
-                                .ai
-                                .supervisor
-                                .active_turn
-                                .store(true, Ordering::Relaxed);
+        let sup = &state.ai.supervisor;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .read_timeout(Duration::from_secs(45))
+            .build()
+            .expect("loopback SSE client");
+        let mut delay = Duration::from_millis(250);
+        loop {
+            let response = client
+                .get(format!("{}/events", endpoint.ai_url))
+                .header(INTERNAL_TOKEN_HEADER, &endpoint.token)
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status);
+            match response {
+                Ok(resp) => {
+                    let mut lines = EventLines::default();
+                    let mut stream = resp.bytes_stream();
+                    while let Some(Ok(chunk)) = stream.next().await {
+                        // Order SSE updates after command acknowledgements and
+                        // never publish a retired child's buffered events.
+                        let _slot = sup.process.lock().await;
+                        if sup.generation_seq.load(Ordering::Relaxed) != generation {
+                            return;
                         }
-                        Some("turn_finished")
-                        | Some("turn_parked")
-                        | Some("turn_failed")
-                        | Some("turn_stopped") => {
-                            state
-                                .ai
-                                .supervisor
-                                .active_turn
-                                .store(false, Ordering::Relaxed);
+                        if lines.push(&chunk, |data| sup.relay_event(data)) {
+                            sup.resync_relay(&endpoint).await;
                         }
-                        Some("session_snapshot") => {
-                            if let Some(running) = parsed
-                                .pointer("/session/running")
-                                .and_then(JsonValue::as_bool)
-                            {
-                                state
-                                    .ai
-                                    .supervisor
-                                    .active_turn
-                                    .store(running, Ordering::Relaxed);
-                            }
-                        }
-                        _ => {}
+                        delay = Duration::from_millis(250);
                     }
                 }
-                let _ = state.ai.supervisor.events_tx.send(trimmed.to_string());
+                Err(err) => debug!(%err, generation, "harbor-ai SSE connection failed"),
             }
+            {
+                let mut slot = sup.process.lock().await;
+                if !slot
+                    .as_ref()
+                    .is_some_and(|proc| proc.generation == generation)
+                    || sup.live_endpoint(&mut slot).is_none()
+                    || state.lifecycle.is_shutting_down()
+                {
+                    return;
+                }
+                // An incomplete stream can hide the final event. Reconcile
+                // immediately, then reconnect for the companion's next snapshot.
+                sup.resync_relay(&endpoint).await;
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(5));
         }
-        debug!(generation = generation, "harbor-ai SSE relay stream closed");
     })
 }
 

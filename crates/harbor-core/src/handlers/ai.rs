@@ -59,13 +59,12 @@ pub async fn save_ai_key(
             .map_err(|msg| status_error(StatusCode::BAD_REQUEST, msg))?;
     }
 
-    let masked_key = secret::save_api_key(&state.runtime_paths.ai_secret, &normalized)
+    let masked_key = state
+        .ai
+        .supervisor
+        .save_key(&state.runtime_paths.ai_secret, &normalized)
         .await
         .map_err(|err| status_error(StatusCode::INTERNAL_SERVER_ERROR, err))?;
-
-    if !state.ai.supervisor.is_active_turn() {
-        state.ai.supervisor.stop_companion().await;
-    }
 
     Ok(success(
         "DeepSeek API Key 已安全保存",
@@ -78,8 +77,10 @@ pub async fn save_ai_key(
 }
 
 pub async fn delete_ai_key(State(state): State<Arc<AppState>>) -> HandlerResult {
-    state.ai.supervisor.stop_companion().await;
-    secret::delete_api_key(&state.runtime_paths.ai_secret)
+    state
+        .ai
+        .supervisor
+        .delete_key(&state.runtime_paths.ai_secret)
         .await
         .map_err(|err| status_error(StatusCode::INTERNAL_SERVER_ERROR, err))?;
     Ok(success_no_data("DeepSeek API Key 已清除"))

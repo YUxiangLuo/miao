@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, onSettled, untrack } from 'soli
 import { API_HEADERS } from '../utils'
 import { fetchJson, WRITE_TIMEOUT_MS } from './request'
 import type { useAppData } from './useAppData'
+import { useLatestRequest } from './useLatestRequest'
 import type {
   AiPluginStatus,
   AiSessionState,
@@ -135,6 +136,29 @@ export function useAiAssistant(data: AppData) {
   const [inlineError, setInlineError] = createSignal('')
 
   let lastSseSessionEventAt = 0
+  const sessionReads = useLatestRequest()
+  const [streamGeneration, setStreamGeneration] = createSignal(0)
+  let generation = 0
+  let revision = 0
+  let pendingStatus: Promise<AiStatusResponse | null> | undefined
+
+  // Reads are cancellable. Accepted writes may finish after a newer event or
+  // a clear, so their responses also need an ordering check.
+  const invalidateReads = () => {
+    sessionReads.cancel()
+    return ++revision
+  }
+
+  const publishSession = (next: AiSessionState, processRunning?: boolean) => {
+    invalidateReads()
+    setSession(next)
+    setSessionLoaded(true)
+    setAiStatus((prev) => ({
+      ...prev,
+      process_running: processRunning ?? prev.process_running,
+      active_turn: next.running,
+    }))
+  }
 
   const setThinkingEnabled = (next: boolean) => {
     setThinkingEnabledState(next)
@@ -170,33 +194,48 @@ export function useAiAssistant(data: AppData) {
     ])
   }
 
-  const fetchAiStatus = async (): Promise<AiStatusResponse | null> => {
+  const readAiStatus = async (): Promise<AiStatusResponse | null> => {
+    const startedAt = revision
     try {
       const payload = await fetchJson<ApiResponse<AiStatusResponse>>('/api/ai/status')
       if (!payload.success || !payload.data) return null
-      setAiStatus(payload.data)
+      const next = payload.data
+      const current = untrack(aiStatus)
+      const status = startedAt === revision ? next : {
+        ...next,
+        active_turn: current.active_turn,
+        process_running: current.process_running,
+      }
+      setAiStatus(status)
       setAiStatusLoaded(true)
+      return status
+    } catch {
+      return null
+    }
+  }
+
+  // Opening the drawer and triggering a diagnostic prompt can request the
+  // same status in one render. Both callers need the result.
+  const fetchAiStatus = () => {
+    pendingStatus ??= readAiStatus().finally(() => { pendingStatus = undefined })
+    return pendingStatus
+  }
+
+  const readSession = async (): Promise<AiSessionState | null> => {
+    const read = sessionReads.begin()
+    try {
+      const payload = await fetchJson<ApiResponse<AiSessionState>>('/api/ai/session', { signal: read.signal })
+      if (!read.isCurrent() || !payload.success || !payload.data) return null
+      publishSession(payload.data)
       return payload.data
     } catch {
       return null
     }
   }
 
-  const fetchAiSession = async (): Promise<AiSessionState | null> => {
-    try {
-      const payload = await fetchJson<ApiResponse<AiSessionState>>('/api/ai/session')
-      if (!payload.success || !payload.data) return null
-      const nextSession = payload.data
-      setSession(nextSession)
-      setSessionLoaded(true)
-      setAiStatus((prev) => ({
-        ...prev,
-        active_turn: nextSession.running,
-      }))
-      return nextSession
-    } catch {
-      return null
-    }
+  const fetchAiSession = async () => {
+    if (untrack(clearing) || untrack(sending) || untrack(resolvingApprovalId)) return null
+    return readSession()
   }
 
   // Lazy load status when Settings page or AI Drawer is visited; load session when Drawer opens.
@@ -229,15 +268,15 @@ export function useAiAssistant(data: AppData) {
 
   // Live SSE subscription while drawer is open or a turn is running in background.
   createEffect(
-    () => drawerOpen() || session().running || aiStatus().active_turn,
-    (shouldStream) => {
-      if (!shouldStream || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    () => !clearing() && (drawerOpen() || session().running || aiStatus().active_turn) ? streamGeneration() : null,
+    (owner) => {
+      if (owner === null || typeof window === 'undefined' || typeof EventSource === 'undefined') {
         return
       }
 
       const source = new EventSource('/api/ai/events')
       source.onmessage = (event) => {
-        if (!event.data) return
+        if (owner !== generation || !event.data) return
         let payload: AiSsePayload
         try {
           payload = JSON.parse(event.data) as AiSsePayload
@@ -253,7 +292,7 @@ export function useAiAssistant(data: AppData) {
               process_running: Boolean(payload.process_running),
               active_turn: active,
             }))
-            if (active) {
+            if (active || untrack(session).running) {
               void fetchAiSession()
             }
             break
@@ -277,13 +316,7 @@ export function useAiAssistant(data: AppData) {
           case 'turn_stopped': {
             lastSseSessionEventAt = Date.now()
             if (payload.session) {
-              const snap = payload.session
-              setSession(snap)
-              setSessionLoaded(true)
-              setAiStatus((prev) => ({
-                ...prev,
-                active_turn: snap.running,
-              }))
+              publishSession(payload.session)
             }
             if (
               payload.type === 'turn_finished'
@@ -306,6 +339,7 @@ export function useAiAssistant(data: AppData) {
       }
 
       return () => {
+        source.onmessage = null
         source.close()
       }
     },
@@ -479,7 +513,7 @@ export function useAiAssistant(data: AppData) {
   const sendMessage = async (overridePrompt?: string): Promise<boolean> => {
     const prompt = (overridePrompt ?? untrack(draft)).trim()
     if (!prompt) return false
-    if (untrack(isBusy)) return false
+    if (untrack(isBusy) || untrack(clearing)) return false
     if (untrack(pendingApproval)) {
       setInlineError('请先批准或取消上方待确认的高危操作，再继续发送新消息')
       return false
@@ -489,6 +523,8 @@ export function useAiAssistant(data: AppData) {
     if (usedDraft) {
       setDraft('')
     }
+    const owner = generation
+    const startedAt = invalidateReads()
     setSending(true)
     setInlineError('')
 
@@ -508,16 +544,11 @@ export function useAiAssistant(data: AppData) {
       if (!response.success || !response.data) {
         throw new Error(response.message || '发送消息失败')
       }
-      const nextSession = response.data
-      setSession(nextSession)
-      setSessionLoaded(true)
-      setAiStatus((prev) => ({
-        ...prev,
-        process_running: true,
-        active_turn: nextSession.running,
-      }))
+      if (owner !== generation) return false
+      if (startedAt === revision) publishSession(response.data, true)
       return true
     } catch (error) {
+      if (owner !== generation) return false
       if (usedDraft && !untrack(draft)) {
         setDraft(prompt)
       }
@@ -531,6 +562,7 @@ export function useAiAssistant(data: AppData) {
   }
 
   const triggerPrompt = async (prompt: string) => {
+    const owner = generation
     setInlineError('')
     setDrawerOpen(true)
 
@@ -545,6 +577,7 @@ export function useAiAssistant(data: AppData) {
       if (fetchedSession) currentSession = fetchedSession
     }
 
+    if (owner !== generation) return
     const pluginOk = currentStatus.plugin.state === 'installed'
     if (
       currentStatus.key.configured
@@ -560,7 +593,9 @@ export function useAiAssistant(data: AppData) {
   }
 
   const resolveApproval = async (approvalId: string, approved: boolean): Promise<boolean> => {
-    if (!approvalId || untrack(resolvingApprovalId)) return false
+    if (!approvalId || untrack(resolvingApprovalId) || untrack(clearing)) return false
+    const owner = generation
+    const startedAt = invalidateReads()
     setResolvingApprovalId(approvalId)
     setInlineError('')
     try {
@@ -579,17 +614,12 @@ export function useAiAssistant(data: AppData) {
       if (!response.success || !response.data) {
         throw new Error(response.message || '提交操作审批失败')
       }
-      const nextSession = response.data
-      setSession(nextSession)
-      setSessionLoaded(true)
-      setAiStatus((prev) => ({
-        ...prev,
-        process_running: true,
-        active_turn: nextSession.running,
-      }))
+      if (owner !== generation) return false
+      if (startedAt === revision) publishSession(response.data, true)
       refreshWorkspaceResources()
       return true
     } catch (error) {
+      if (owner !== generation) return false
       const msg = errorMessage(error)
       setInlineError(msg)
       data.showToast(msg, 'error')
@@ -600,7 +630,9 @@ export function useAiAssistant(data: AppData) {
   }
 
   const stopTurn = async (): Promise<boolean> => {
-    if (untrack(stopping)) return false
+    if (untrack(stopping) || untrack(clearing)) return false
+    const owner = generation
+    invalidateReads()
     setStopping(true)
     setInlineError('')
     try {
@@ -612,9 +644,11 @@ export function useAiAssistant(data: AppData) {
       if (!response.success) {
         throw new Error(response.message || '停止对话失败')
       }
+      if (owner !== generation) return false
       await fetchAiSession()
       return true
     } catch (error) {
+      if (owner !== generation) return false
       const msg = errorMessage(error)
       setInlineError(msg)
       data.showToast(msg, 'error')
@@ -626,6 +660,8 @@ export function useAiAssistant(data: AppData) {
 
   const clearSession = async (): Promise<boolean> => {
     if (untrack(clearing)) return false
+    generation++
+    invalidateReads()
     setClearing(true)
     setInlineError('')
     try {
@@ -637,22 +673,17 @@ export function useAiAssistant(data: AppData) {
       if (!response.success || !response.data) {
         throw new Error(response.message || '清空对话失败')
       }
-      const cleared = response.data
-      setSession(cleared)
-      setSessionLoaded(true)
-      setAiStatus((prev) => ({
-        ...prev,
-        process_running: false,
-        active_turn: false,
-      }))
+      publishSession(response.data, false)
       return true
     } catch (error) {
       const msg = errorMessage(error)
       setInlineError(msg)
       data.showToast(msg, 'error')
+      void readSession()
       return false
     } finally {
       setClearing(false)
+      setStreamGeneration(generation)
     }
   }
 

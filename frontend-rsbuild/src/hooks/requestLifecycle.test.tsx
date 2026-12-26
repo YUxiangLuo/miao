@@ -13,6 +13,7 @@ import {
 } from './useAppData'
 import { resolveAppScreenMode } from '../App'
 import { usePolling } from './usePolling'
+import { INITIAL_AI_SESSION, INITIAL_AI_STATUS, useAiAssistant } from './useAiAssistant'
 import { READ_TIMEOUT_MS } from './request'
 import { nodeMock, statusMock } from '../testFixtures'
 
@@ -360,4 +361,93 @@ it('re-checks version automatically when kernel transitions to ready and retries
   await rs.advanceTimersByTimeAsync(VERSION_POLL_INTERVAL)
   flush()
   expect(versionAttempt).toBeGreaterThanOrEqual(4)
+})
+
+function assistantHook() {
+  return renderHook(() => useAiAssistant({
+    activeNav: () => 'overview',
+    showToast: rs.fn(),
+    fetchStatus: rs.fn(),
+  } as unknown as Parameters<typeof useAiAssistant>[0])).result
+}
+
+it('a delayed session read cannot repopulate a cleared drawer', async () => {
+  const previous = deferred()
+  const empty = { session_id: 'default', running: false, messages: [] }
+  const fetch = rs.fn()
+    .mockImplementationOnce(() => previous.promise)
+    .mockResolvedValueOnce(response({ success: true, data: empty }))
+  rs.stubGlobal('fetch', fetch)
+  const result = assistantHook()
+  const before = result.fetchAiSession()
+  expect(await result.clearSession()).toBe(true)
+  flush()
+  expect(result.session().messages).toHaveLength(0)
+  previous.resolve(response({ success: true, data: { ...empty, messages: [{ role: 'user', content: 'earlier' }] } }))
+  await before
+  flush()
+  expect(result.session().messages).toHaveLength(0)
+})
+
+it('ignores late message and approval replies after clearing the session', async () => {
+  for (const operation of ['send', 'approve']) {
+    const delayed = deferred()
+    rs.stubGlobal('fetch', rs.fn()
+      .mockImplementationOnce(() => delayed.promise)
+      .mockResolvedValueOnce(response({ success: true, data: INITIAL_AI_SESSION })))
+    const ai = assistantHook()
+    const action = operation === 'send' ? ai.sendMessage('test') : ai.resolveApproval('9', true)
+    expect(await ai.clearSession()).toBe(true)
+    delayed.resolve(response({ success: true, data: { ...INITIAL_AI_SESSION, running: true } }))
+    await action
+    flush()
+    expect(ai.session()).toEqual(INITIAL_AI_SESSION)
+    expect(ai.aiStatus().active_turn).toBe(false)
+  }
+})
+
+it('prefers newer events to pending reads and detaches the event source across clear', async () => {
+  type Listener = (event: { data: string }) => void
+  const sources: Array<{ onmessage: Listener | null, close: () => void }> = []
+  rs.stubGlobal('EventSource', class {
+    onmessage: Listener | null = null
+    close = rs.fn()
+    constructor() { sources.push(this) }
+  })
+  const previous = deferred()
+  rs.stubGlobal('fetch', rs.fn((url: string) => {
+    if (url === '/api/ai/session') return previous.promise
+    return Promise.resolve(response({ success: true, data: url.endsWith('/clear') ? INITIAL_AI_SESSION : INITIAL_AI_STATUS }))
+  }))
+  const ai = assistantHook()
+  ai.openDrawer()
+  flush()
+  const old = sources[0].onmessage!
+  const next = { ...INITIAL_AI_SESSION, running: true }
+  const event = { data: JSON.stringify({ type: 'session_snapshot', session: next }) }
+  old(event)
+  previous.resolve(response({ success: true, data: INITIAL_AI_SESSION }))
+  await Promise.resolve()
+  flush()
+  expect(ai.session()).toEqual(next)
+  expect(await ai.clearSession()).toBe(true)
+  flush()
+  old(event)
+  flush()
+  expect(sources[0].close).toHaveBeenCalled()
+  expect(ai.session()).toEqual(INITIAL_AI_SESSION)
+  expect(ai.aiStatus().active_turn).toBe(false)
+})
+
+it('reloads the authoritative session after a failed clear', async () => {
+  const restored = { ...INITIAL_AI_SESSION, session_id: 'current' }
+  rs.stubGlobal('fetch', rs.fn()
+    .mockResolvedValueOnce(response({ success: false, message: 'clear failed' }))
+    .mockResolvedValueOnce(response({ success: true, data: restored })))
+  const ai = assistantHook()
+  expect(await ai.clearSession()).toBe(false)
+  await rs.waitFor(() => {
+    flush()
+    expect(ai.session()).toEqual(restored)
+  })
 })
