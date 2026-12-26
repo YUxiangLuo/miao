@@ -420,6 +420,7 @@ pub struct AssignTerminalRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AccessPortStatus {
+    pub revision: String,
     pub id: String,
     pub name: String,
     pub port: u16,
@@ -437,6 +438,9 @@ pub struct AccessPortStatus {
 #[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SaveAccessPortRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub revision: Option<String>,
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
     pub id: Option<String>,
@@ -454,5 +458,8 @@ pub struct SaveAccessPortRequest {
 #[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct DeleteAccessPortRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub revision: Option<String>,
     pub id: String,
 }

@@ -104,7 +104,7 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
 
   // Dialog 2: Independent proxy port
   const [portDialogOpen, setPortDialogOpen] = createSignal(false)
-  const [editPortId, setEditPortId] = createSignal<string | undefined>(undefined)
+  const [editingPort, setEditingPort] = createSignal<AccessPortRow>()
   const [portName, setPortName] = createSignal('')
   const [portNumber, setPortNumber] = createSignal<number>(20101)
   const [portOutbound, setPortOutbound] = createSignal('')
@@ -493,7 +493,7 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
   const openCreatePortDialog = () => {
     const nextPort = suggestNextAccessPort(app().accessPorts())
     const defaultOutbound = manualNodes()[0]?.tag || extraPoolNodes()[0] || 'proxy'
-    setEditPortId(undefined)
+    setEditingPort(undefined)
     setPortName('')
     setPortNumber(nextPort)
     setPortOutbound(defaultOutbound)
@@ -503,7 +503,7 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
   }
 
   const openEditPortDialog = (row: AccessPortRow) => {
-    setEditPortId(row.id)
+    setEditingPort(row)
     setPortName(row.name)
     setPortNumber(row.port)
     setPortOutbound(row.outbound)
@@ -516,7 +516,7 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
 
   const submitPortDialog = async () => {
     if (savingPort() || authMismatch()) return
-    const previous = accessPortRows().find((row) => row.id === editPortId())
+    const previous = editingPort()
     if (previous?.has_auth && (previous.username !== portUsername() || previous.password !== portPassword())) {
       const prompt = portUsername()
         ? '更换账号或密码后，已有客户端需要重新配置。确认更换？'
@@ -526,7 +526,8 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
     setSavingPort(true)
     try {
       const ok = await app().handleSaveAccessPort({
-        id: editPortId(),
+        id: previous?.id,
+        revision: previous?.revision,
         name: portName().trim(),
         port: Number(portNumber()),
         outbound: portOutbound().trim(),
@@ -1280,7 +1281,7 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                 <div class="modal-title-wrap">
                   <NetworkIcon size={ICON.lg} class="icon-accent" />
                   <h3 id={portTitleId}>
-                    {editPortId() ? '编辑独立代理端口' : '新建独立代理端口'}
+                    {editingPort() ? '编辑独立代理端口' : '新建独立代理端口'}
                   </h3>
                 </div>
                 <button
@@ -1373,7 +1374,7 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
                   disabled={!portName().trim() || portNumber() < 1024 || portNumber() > 65535 || !portOutbound() || authMismatch()}
                   onClick={() => { void submitPortDialog() }}
                 >
-                  {editPortId() ? '保存修改' : '创建端口'}
+                  {editingPort() ? '保存修改' : '创建端口'}
                 </Button>
               </div>
             </div>

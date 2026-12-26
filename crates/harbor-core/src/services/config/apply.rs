@@ -528,6 +528,7 @@ pub use preferences::{apply_max_multiplier, apply_node_select};
 
 #[cfg(test)]
 pub use transaction::apply_config_change;
+pub(crate) use transaction::refresh_subscriptions_scheduled;
 #[cfg(all(test, unix))]
 pub(super) use transaction::regenerate_without_restart_runtime;
 pub use transaction::{

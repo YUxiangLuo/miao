@@ -11,6 +11,7 @@ mod tests;
 
 #[cfg(all(test, unix))]
 pub use apply::apply_config_change;
+pub(crate) use apply::refresh_subscriptions_scheduled;
 pub(crate) use apply::validate_prepared_config;
 pub use apply::{
     apply_disabled_nodes, apply_max_multiplier, apply_node_select, apply_route_mode,

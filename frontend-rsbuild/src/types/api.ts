@@ -191,11 +191,11 @@ export type TerminalAssignMode = "dedicated" | "pool" | "direct" | "block_overse
 
 export type AssignTerminalRequest = { ip: string, mode: TerminalAssignMode, target?: string, };
 
-export type AccessPortStatus = { id: string, name: string, port: number, outbound: string, username?: string, password?: string, has_auth: boolean, blocked: boolean, };
+export type AccessPortStatus = { revision: string, id: string, name: string, port: number, outbound: string, username?: string, password?: string, has_auth: boolean, blocked: boolean, };
 
-export type SaveAccessPortRequest = { id?: string, name: string, port: number, outbound: string, username?: string, password?: string, };
+export type SaveAccessPortRequest = { revision?: string, id?: string, name: string, port: number, outbound: string, username?: string, password?: string, };
 
-export type DeleteAccessPortRequest = { id: string, };
+export type DeleteAccessPortRequest = { revision?: string, id: string, };
 
 export type AiPluginState = "not_installed" | "installing" | "installed" | "outdated" | "unsupported_platform" | "error";
 

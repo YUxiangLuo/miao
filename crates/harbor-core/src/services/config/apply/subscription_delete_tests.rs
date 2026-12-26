@@ -537,6 +537,50 @@ async fn subscription_delete_persistence_failure_restores_runtime_and_snapshot()
 mod edge_cases;
 
 #[tokio::test]
+async fn review_disabled_node_must_exist_at_commit() {
+    use crate::models::{SetNodeDisabledRequest, SubscriptionRefreshPhase};
+    use crate::services::commands::subs::set_node_disabled;
+    let f = Fixture::new(true, false, vec![], false).await;
+    let state = f.state.clone();
+    f.sources[0].mode.store(2, Ordering::Relaxed);
+    f.sources[1].mode.store(3, Ordering::Relaxed);
+    let entered = f.sources[1].entered.notified();
+    let run = state.clone();
+    let refresh = tokio::spawn(async move { refresh_subscriptions_foreground(&run).await });
+    tokio::time::timeout(std::time::Duration::from_secs(3), entered)
+        .await
+        .unwrap();
+    let guard = state.config_update.lock().await;
+    f.sources[1].release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while state.subscription_refresh.snapshot().phase != SubscriptionRefreshPhase::Completed {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut disable = Box::pin(set_node_disabled(
+        state.clone(),
+        SetNodeDisabledRequest {
+            sub: f.urls[0].clone(),
+            name: "node-a".into(),
+            disabled: true,
+        },
+    ));
+    assert!(futures::poll!(&mut disable).is_pending());
+    drop(guard);
+    refresh.await.unwrap().unwrap();
+    let now = read_sub_nodes_snapshot(&state).await.unwrap();
+    assert!(!now.node_names.iter().any(|n| n == "node-a"));
+    let result = disable.await;
+    assert_eq!(
+        result.unwrap_err().kind,
+        crate::services::commands::CommandErrorKind::InvalidInput
+    );
+    assert!(state.config.read().await.disabled_nodes.is_empty());
+}
+
+#[tokio::test]
 async fn review_total_fetch_failure_preserves_healthy_runtime_without_snapshot() {
     review_check_fetch(false, true).await;
 }

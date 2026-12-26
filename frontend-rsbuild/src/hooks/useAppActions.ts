@@ -517,11 +517,11 @@ export function useAppActions(data: AppData) {
     }
   }
 
-  const handleDeleteAccessPort = async (id: string, name: string) => {
+  const handleDeleteAccessPort = async ({ id, name, revision }: AccessPortStatus) => {
     try {
       await data.apiCall(
         'access-ports',
-        { method: 'DELETE', body: JSON.stringify({ id } satisfies DeleteAccessPortRequest) },
+        { method: 'DELETE', body: JSON.stringify({ id, revision } satisfies DeleteAccessPortRequest) },
         `deleteAccessPort:${id}`,
       )
       const [portsRead] = await Promise.all([data.fetchAccessPorts(), data.fetchStatus()])
@@ -535,7 +535,7 @@ export function useAppActions(data: AppData) {
     openConfirm(
       '删除独立代理端口',
       `确定要关闭并删除「${port.name}」(端口 :${port.port}) 吗？使用该端口的客户端将无法连接。`,
-      () => { void handleDeleteAccessPort(port.id, port.name) },
+      () => { void handleDeleteAccessPort(port) },
     )
   }
 

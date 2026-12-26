@@ -272,7 +272,7 @@ async fn disabled_nodes_mutation_observes_latest_config_under_lock() {
 
     let observed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed_in_closure = observed.clone();
-    let result = apply_disabled_nodes(&state, move |config| {
+    let result = apply_disabled_nodes(&state, async move |config| {
         observed_in_closure
             .lock()
             .unwrap()
@@ -297,7 +297,9 @@ async fn disabled_nodes_noop_mutation_skips_transaction() {
     // 变更后配置无变化 → 幂等早退，不落盘不触内核
     let state = app_state(Config::default());
 
-    let update = apply_disabled_nodes(&state, |_| Ok(())).await.unwrap();
+    let update = apply_disabled_nodes(&state, async |_| Ok(()))
+        .await
+        .unwrap();
 
     assert_eq!(update, RuntimeUpdate::None);
 }

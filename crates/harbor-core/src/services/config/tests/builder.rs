@@ -606,6 +606,7 @@ fn build_sing_box_config_wires_access_ports_and_fails_closed_on_missing_or_broke
     let config = Config {
         access_ports: vec![
             AccessPortConfig {
+                revision: None,
                 id: "shop-us".to_string(),
                 name: "Amazon US Store 1".to_string(),
                 port: 20101,
@@ -614,6 +615,7 @@ fn build_sing_box_config_wires_access_ports_and_fails_closed_on_missing_or_broke
                 password: Some("secret-1".to_string()),
             },
             AccessPortConfig {
+                revision: None,
                 id: "shop-broken-chain".to_string(),
                 name: "TikTok UK Store".to_string(),
                 port: 20102,
@@ -622,6 +624,7 @@ fn build_sing_box_config_wires_access_ports_and_fails_closed_on_missing_or_broke
                 password: None,
             },
             AccessPortConfig {
+                revision: None,
                 id: "shop-missing".to_string(),
                 name: "Shopify EU Store".to_string(),
                 port: 20103,

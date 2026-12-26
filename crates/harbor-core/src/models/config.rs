@@ -146,6 +146,9 @@ pub struct TerminalRecord {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AccessPortConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub revision: Option<String>,
     pub id: String,
     pub name: String,
     pub port: u16,

@@ -79,6 +79,7 @@ async fn compiled_companion_roundtrip() {
     let (_root, state) = isolated_stopped_state(Config {
         subs: vec![format!("https://fixture.invalid/path?token={SUB_TOKEN}")],
         access_ports: vec![AccessPortConfig {
+            revision: None,
             id: "fixture".into(),
             name: "Fixture".into(),
             port: 20101,

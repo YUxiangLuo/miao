@@ -233,13 +233,27 @@ fn rebase_subscription_list(latest_config: &Config, subs: Vec<String>) -> Config
     rebased
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SubscriptionIntent {
+    Edit,
+    Refresh,
+    Scheduled,
+}
+
+pub async fn edit_subscriptions<T>(
+    state: &Arc<AppState>,
+    mutate: impl FnOnce(&mut Vec<String>) -> Result<T, String>,
+) -> Result<(T, RuntimeUpdate, crate::models::SubscriptionFetchReport), ConfigMutationError> {
+    run_subscription_transaction(state, SubscriptionIntent::Edit, mutate).await
+}
+
 /// Source removal reuses the retained sources' accepted nodes when possible.
 /// Network fetches never own the configuration transaction lock. Only the
 /// newest subscription operation may commit; local edits made during the
 /// fetch are rebased by copying only the requested subscription list.
-pub async fn edit_subscriptions<T>(
+async fn run_subscription_transaction<T>(
     state: &Arc<AppState>,
-    force_refresh: bool,
+    intent: SubscriptionIntent,
     mutate: impl FnOnce(&mut Vec<String>) -> Result<T, String>,
 ) -> Result<(T, RuntimeUpdate, crate::models::SubscriptionFetchReport), ConfigMutationError> {
     let guard = state.config_update.lock().await;
@@ -251,7 +265,21 @@ pub async fn edit_subscriptions<T>(
     let before = state.config_with_preferences().await;
     let mut candidate = before.clone();
     let value = mutate(&mut candidate.subs).map_err(ConfigMutationError::Rejected)?;
-    let plan = decide_subscription_material_plan(force_refresh, &before.subs, &candidate.subs);
+    // A timer can wait behind a user edit which releases this lock to fetch.
+    // Check priority here, immediately before allocating a new generation.
+    if intent == SubscriptionIntent::Scheduled {
+        if state.subscription_refresh.foreground_in_flight() {
+            return Err(ConfigMutationError::Rejected("已有订阅操作正在进行".into()));
+        }
+        if before.subs.is_empty() {
+            return Err(ConfigMutationError::Superseded);
+        }
+    }
+    let plan = decide_subscription_material_plan(
+        intent != SubscriptionIntent::Edit,
+        &before.subs,
+        &candidate.subs,
+    );
     if plan == SubscriptionMaterialPlan::NoOp {
         return Ok((value, RuntimeUpdate::None, Default::default()));
     }
@@ -337,7 +365,20 @@ pub async fn edit_subscriptions<T>(
 pub async fn refresh_subscriptions_foreground(
     state: &Arc<AppState>,
 ) -> Result<SubscriptionRefreshOutcome, ConfigMutationError> {
-    edit_subscriptions(state, true, |_| Ok(()))
+    refresh_subscriptions_with_intent(state, SubscriptionIntent::Refresh).await
+}
+
+pub(crate) async fn refresh_subscriptions_scheduled(
+    state: &Arc<AppState>,
+) -> Result<SubscriptionRefreshOutcome, ConfigMutationError> {
+    refresh_subscriptions_with_intent(state, SubscriptionIntent::Scheduled).await
+}
+
+async fn refresh_subscriptions_with_intent(
+    state: &Arc<AppState>,
+    intent: SubscriptionIntent,
+) -> Result<SubscriptionRefreshOutcome, ConfigMutationError> {
+    run_subscription_transaction(state, intent, |_| Ok(()))
         .await
         .map(|(_, runtime_update, report)| SubscriptionRefreshOutcome {
             fetch_succeeded: report.accepted_response(),
@@ -995,11 +1036,13 @@ impl std::fmt::Display for ConfigMutationError {
 /// 变更后配置无变化则跳过事务（幂等免费）。
 async fn apply_config_mutation(
     state: &Arc<AppState>,
-    mutate: impl FnOnce(&mut Config) -> Result<(), String>,
+    mutate: impl AsyncFnOnce(&mut Config) -> Result<(), String>,
 ) -> Result<RuntimeUpdate, ConfigMutationError> {
     let mut edit = ConfigEdit::begin(state).await;
     edit.candidate = state.overlay_preferences(edit.original()).await;
-    mutate(&mut edit.candidate).map_err(ConfigMutationError::Rejected)?;
+    mutate(&mut edit.candidate)
+        .await
+        .map_err(ConfigMutationError::Rejected)?;
     if edit.candidate == *edit.original() {
         return Ok(RuntimeUpdate::None);
     }
@@ -1014,7 +1057,7 @@ pub async fn apply_route_mode(
     route_mode: RouteMode,
 ) -> Result<(RouteMode, RuntimeUpdate), ConfigMutationError> {
     let mut previous = RouteMode::default();
-    let update = apply_config_mutation(state, |config| {
+    let update = apply_config_mutation(state, async |config| {
         previous = config.route_mode;
         config.route_mode = route_mode;
         Ok(())
@@ -1027,7 +1070,7 @@ pub async fn apply_route_mode(
 /// 禁用集变更闭包在锁内基于最新配置执行：增删条目与空池校验都是原子的。
 pub async fn apply_disabled_nodes(
     state: &Arc<AppState>,
-    mutate: impl FnOnce(&mut Config) -> Result<(), String>,
+    mutate: impl AsyncFnOnce(&mut Config) -> Result<(), String>,
 ) -> Result<RuntimeUpdate, ConfigMutationError> {
     apply_config_mutation(state, mutate).await
 }

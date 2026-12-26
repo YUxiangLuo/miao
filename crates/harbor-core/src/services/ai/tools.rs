@@ -649,7 +649,8 @@ pub fn tools_catalog() -> JsonValue {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": ["string", "null"], "description": "更新已有端口时传其 id；新建时省略或传 null" },
+                    "id": { "type": ["string", "null"], "description": "更新已有端口时传其 id，新建时省略或传 null" },
+                    "revision": { "type": ["string", "null"], "description": "更新时传 list_access_ports 返回的 revision，新建时省略" },
                     "name": { "type": "string", "description": "店铺或应用入口名称，1-64 字符" },
                     "port": { "type": ["integer", "null"], "minimum": 1024, "maximum": 65535, "description": "可选监听端口；省略则自动分配空闲端口（20101 起）" },
                     "outbound": { "type": "string", "description": "绑定的具体节点 tag、proxy 或 direct" }
@@ -666,8 +667,8 @@ pub fn tools_catalog() -> JsonValue {
             "description": "按 id 删除一个独立代理端口。高危操作，系统会自动弹出确认卡。",
             "inputSchema": {
                 "type": "object",
-                "properties": { "id": { "type": "string" } },
-                "required": ["id"],
+                "properties": { "id": { "type": "string" }, "revision": { "type": "string" } },
+                "required": ["id", "revision"],
                 "additionalProperties": false
             },
             "isMutating": true,
@@ -770,7 +771,7 @@ fn flat_node_pool(proxies: &JsonValue) -> Vec<String> {
 /// AI output is persisted and sent to the provider. Never serialize an
 /// AccessPortStatus or subscription command reply wholesale.
 fn port_view(port: &crate::models::AccessPortStatus) -> JsonValue {
-    json!({"id": port.id, "name": port.name, "port": port.port, "outbound": port.outbound,
+    json!({"id": port.id, "revision": port.revision, "name": port.name, "port": port.port, "outbound": port.outbound,
            "has_auth": port.has_auth, "blocked": port.blocked})
 }
 
@@ -1521,6 +1522,13 @@ async fn tool_save_access_port(
         .and_then(JsonValue::as_str)
         .ok_or_else(|| "Invalid params: missing `outbound`".to_string())?
         .to_string();
+    let revision = args
+        .get("revision")
+        .and_then(JsonValue::as_str)
+        .map(str::to_owned);
+    if id.is_some() && revision.is_none() {
+        return Err("编辑前请先查询端口并提供 revision".to_string());
+    }
     let explicit_port = match args.get("port") {
         None | Some(JsonValue::Null) => None,
         Some(v) => {
@@ -1553,6 +1561,7 @@ async fn tool_save_access_port(
     let saved = commands::access_ports::save_from_assistant(
         state.clone(),
         SaveAccessPortRequest {
+            revision,
             id,
             name,
             port,
@@ -1634,6 +1643,7 @@ mod tests {
         let config = Config {
             subs: vec!["https://fixture.invalid/path?token=sub-canary".into()],
             access_ports: vec![crate::models::AccessPortConfig {
+                revision: None,
                 id: "entry".into(),
                 name: "A".into(),
                 port: 21001,
@@ -1663,7 +1673,7 @@ mod tests {
         let listed = execute_tool_call(&state, "list_access_ports", &json!({}), false)
             .await
             .unwrap();
-        let args = json!({"id":"entry","name":"renamed","outbound":"proxy"});
+        let args = json!({"id":"entry","revision":listed.data["access_ports"][0]["revision"],"name":"renamed","outbound":"proxy"});
         let saved = execute_tool_call(&state, "save_access_port", &args, true)
             .await
             .unwrap();
@@ -1790,7 +1800,7 @@ mod tests {
                 "delete_subscription" => json!({"subscription_id": "test-id"}),
                 "delete_node" => json!({"tag": "node-1"}),
                 "save_access_port" => json!({"name":"entry","outbound":"proxy"}),
-                "delete_access_port" => json!({"id": "ap-20101"}),
+                "delete_access_port" => json!({"id": "ap-20101", "revision":"ap-20101"}),
                 "delete_rule" => json!({"index": 0, "rule_id": "test"}),
                 "delete_terminal" => json!({"ip": "192.168.1.20"}),
                 "deploy_vps" => json!({"ip": "203.0.113.10", "password": "pw"}),

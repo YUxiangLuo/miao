@@ -221,7 +221,7 @@ if (role === '--upstream') {
       '--proxy', 'http://192.168.50.1:20101', 'http://1.1.1.2:8080/']
     assert.notEqual(Bun.spawnSync(proxy, { stdout: 'pipe', stderr: 'pipe' }).exitCode, 0)
     assert.equal(command(...proxy, '--proxy-user', 'local-fixture:fixture-only'), 'employee-b')
-    await api('access-ports', { id: port.id }, 'DELETE')
+    await api('access-ports', { id: port.id, revision: port.revision }, 'DELETE')
     console.log('PASS authenticated mixed inbound uses its own binding and rejects missing credentials')
     for (const [index, target] of ['employee-a', 'employee-b'].entries()) {
       await api('rules', { field: 'source_ip_cidr', value: `192.168.50.${101 + index}/32`, target })

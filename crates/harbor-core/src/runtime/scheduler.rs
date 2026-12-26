@@ -11,7 +11,7 @@ use jiff::ZonedDateTime;
 use tokio::time::sleep;
 use tracing::{info, warn};
 
-use crate::services::config::{refresh_subscriptions_foreground, ConfigMutationError};
+use crate::services::config::{refresh_subscriptions_scheduled, ConfigMutationError};
 use crate::services::schedule;
 use crate::state::AppState;
 
@@ -243,7 +243,7 @@ async fn fire(state: &Arc<AppState>) -> FireOutcome {
     }
 
     info!("Scheduled subscription refresh triggered");
-    match refresh_subscriptions_foreground(state).await {
+    match refresh_subscriptions_scheduled(state).await {
         Ok(outcome) => {
             // 成功和失败来源都有时，至少一个新响应已提交，不退避重试；只有所有来源
             // 都失败、继续沿用缓存时才重试，不再从状态快照反推本次调用的结果。
@@ -575,4 +575,38 @@ mod tests {
 
         server.abort();
     }
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn review_scheduled_refresh_must_not_displace_queued_foreground_edit() {
+    use crate::models::{Config, SubRequest};
+    use crate::services::commands::subs::add_sub;
+    use crate::test_support::{install_fake_kernel, isolated_stopped_state};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app=axum::Router::new().fallback(|| async { "proxies:\n- name: point\n  type: trojan\n  server: point.example\n  port: 443\n  password: fixture-password\n" });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (_root, state) = isolated_stopped_state(Config {
+        subs: vec![format!("{base}/a")],
+        ..Default::default()
+    });
+    install_fake_kernel(&state);
+    state.initializing.store(false, Ordering::Relaxed);
+    let guard = state.config_update.lock().await;
+    let mut edit = Box::pin(add_sub(
+        state.clone(),
+        SubRequest {
+            url: format!("{base}/b"),
+        },
+    ));
+    let mut scheduled = Box::pin(fire(&state));
+    assert!(futures::poll!(&mut edit).is_pending());
+    assert!(futures::poll!(&mut scheduled).is_pending());
+    drop(guard);
+    let (result, scheduled_outcome) = tokio::join!(biased; edit,scheduled);
+    let count = state.config.read().await.subs.len();
+    assert_eq!(scheduled_outcome, FireOutcome::Retryable);
+    server.abort();
+    assert!(result.is_ok() && count == 2);
 }

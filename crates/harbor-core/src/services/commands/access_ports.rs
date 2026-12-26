@@ -28,18 +28,20 @@ fn validate_access_port_id(id: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn generate_access_port_id(port: u16, existing: &[AccessPortConfig]) -> String {
-    let base = format!("ap-{port}");
-    if existing.iter().all(|item| item.id != base) {
-        return base;
-    }
-    for index in 2.. {
-        let candidate = format!("{base}-{index}");
-        if existing.iter().all(|item| item.id != candidate) {
-            return candidate;
-        }
-    }
-    unreachable!("unbounded id search must find unused id")
+// The socket can be reused immediately. Its previous owner's identity cannot.
+fn random_identifier() -> Result<String, super::CommandError> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|err| command_error(CommandErrorKind::Internal, err.to_string()))?;
+    Ok(hex::encode(bytes))
+}
+
+fn revision(port: &AccessPortConfig) -> &str {
+    port.revision.as_deref().unwrap_or(&port.id)
+}
+
+fn stale_port() -> super::CommandError {
+    command_error(CommandErrorKind::Conflict, "端口已变更，请重新查询")
 }
 
 fn to_access_port_status(
@@ -51,6 +53,7 @@ fn to_access_port_status(
     let has_auth = username.is_some() && password.is_some();
     AccessPortStatus {
         id: config.id.clone(),
+        revision: revision(config).to_owned(),
         name: config.name.clone(),
         port: config.port,
         outbound: config.outbound.clone(),
@@ -155,10 +158,38 @@ async fn save_port(
         }
     }
 
-    let id = match req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(explicit_id) => validate_access_port_id(explicit_id)
-            .map_err(|e| command_error(CommandErrorKind::InvalidInput, e))?,
-        None => generate_access_port_id(req.port, &edit.candidate.access_ports),
+    let id = match req.id.as_deref() {
+        Some(explicit_id) => {
+            let id = validate_access_port_id(explicit_id)
+                .map_err(|e| command_error(CommandErrorKind::InvalidInput, e))?;
+            let existing = edit
+                .candidate
+                .access_ports
+                .iter()
+                .find(|item| item.id == id)
+                .ok_or_else(stale_port)?;
+            if req
+                .revision
+                .as_deref()
+                .is_some_and(|expected| expected != revision(existing))
+            {
+                return Err(stale_port());
+            }
+            id
+        }
+        None if req.revision.is_some() => return Err(stale_port()),
+        None => {
+            let id = format!("ap-{}", random_identifier()?);
+            if edit
+                .candidate
+                .access_ports
+                .iter()
+                .any(|entry| entry.id == id)
+            {
+                return Err(stale_port());
+            }
+            id
+        }
     };
 
     if let Some(conflict) = edit
@@ -177,6 +208,7 @@ async fn save_port(
     }
 
     let mut next_entry = AccessPortConfig {
+        revision: None,
         id: id.clone(),
         name: name.to_string(),
         port: req.port,
@@ -195,14 +227,12 @@ async fn save_port(
             next_entry.username.clone_from(&existing.username);
             next_entry.password.clone_from(&existing.password);
         }
-        *existing = next_entry.clone();
-    } else {
-        if preserve_auth && req.id.is_some() {
-            return Err(command_error(
-                CommandErrorKind::Conflict,
-                "端口已变更，请重新查询",
-            ));
+        next_entry.revision.clone_from(&existing.revision);
+        if *existing != next_entry {
+            next_entry.revision = Some(random_identifier()?);
+            *existing = next_entry.clone();
         }
+    } else {
         edit.candidate.access_ports.push(next_entry.clone());
     }
 
@@ -236,11 +266,20 @@ pub async fn delete_access_port(
     }
 
     let mut edit = ConfigEdit::begin(&state).await;
-    let before_len = edit.candidate.access_ports.len();
-    edit.candidate.access_ports.retain(|item| item.id != id);
-    if edit.candidate.access_ports.len() == before_len {
-        return Err(command_error(CommandErrorKind::NotFound, "专属端口不存在"));
+    let index = edit
+        .candidate
+        .access_ports
+        .iter()
+        .position(|entry| entry.id == id)
+        .ok_or_else(stale_port)?;
+    if req
+        .revision
+        .as_deref()
+        .is_some_and(|expected| expected != revision(&edit.candidate.access_ports[index]))
+    {
+        return Err(stale_port());
     }
+    edit.candidate.access_ports.remove(index);
 
     edit.commit()
         .await
@@ -269,6 +308,7 @@ mod tests {
         let created = save_access_port(
             state.clone(),
             SaveAccessPortRequest {
+                revision: None,
                 id: None,
                 name: "Amazon 美区一店".to_string(),
                 port: 20101,
@@ -281,7 +321,7 @@ mod tests {
         .unwrap()
         .data
         .unwrap();
-        assert_eq!(created.id, "ap-20101");
+        assert!(created.id.starts_with("ap-"));
         assert!(created.has_auth);
         assert!(!created.blocked);
 
@@ -289,6 +329,7 @@ mod tests {
         let err = save_access_port(
             state.clone(),
             SaveAccessPortRequest {
+                revision: None,
                 id: None,
                 name: "Bad Port".to_string(),
                 port: 6161,
@@ -305,6 +346,7 @@ mod tests {
         let dup_err = save_access_port(
             state.clone(),
             SaveAccessPortRequest {
+                revision: None,
                 id: None,
                 name: "Amazon 美区二店".to_string(),
                 port: 20101,
@@ -321,7 +363,8 @@ mod tests {
         let updated = save_access_port(
             state.clone(),
             SaveAccessPortRequest {
-                id: Some("ap-20101".to_string()),
+                revision: Some(created.revision.clone()),
+                id: Some(created.id.clone()),
                 name: "Amazon 美区旗舰店".to_string(),
                 port: 20101,
                 outbound: "us-isp-1".to_string(),
@@ -335,6 +378,18 @@ mod tests {
         .unwrap();
         assert_eq!(updated.name, "Amazon 美区旗舰店");
         assert!(!updated.has_auth);
+        assert_eq!(updated.id, created.id);
+        assert_ne!(updated.revision, created.revision);
+        let stale = delete_access_port(
+            state.clone(),
+            DeleteAccessPortRequest {
+                id: created.id.clone(),
+                revision: Some(created.revision),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(stale.kind, CommandErrorKind::Conflict);
 
         let listed = get_access_ports(state.clone()).await.data.unwrap();
         assert_eq!(listed.len(), 1);
@@ -342,11 +397,61 @@ mod tests {
         delete_access_port(
             state.clone(),
             DeleteAccessPortRequest {
-                id: "ap-20101".to_string(),
+                revision: Some(updated.revision),
+                id: updated.id,
             },
         )
         .await
         .unwrap();
         assert!(get_access_ports(state).await.data.unwrap().is_empty());
     }
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn review_stale_port_delete_after_recreation() {
+    use crate::models::Config;
+    use crate::test_support::{install_fake_kernel, isolated_stopped_state};
+    let (_root,state)=isolated_stopped_state(Config {
+        nodes:vec![r#"{"type":"socks","tag":"exit","server":"192.0.2.1","server_port":1080,"version":"5"}"#.into()],
+        ..Default::default()
+    });
+    install_fake_kernel(&state);
+    let entry = |name: &str| SaveAccessPortRequest {
+        revision: None,
+        id: None,
+        name: name.to_owned(),
+        port: 20101,
+        outbound: "exit".into(),
+        username: None,
+        password: None,
+    };
+    let old = save_access_port(state.clone(), entry("old"))
+        .await
+        .unwrap()
+        .data
+        .unwrap();
+    let stale = || DeleteAccessPortRequest {
+        id: old.id.clone(),
+        revision: None,
+    };
+    delete_access_port(state.clone(), stale()).await.unwrap();
+    let new = save_access_port(state.clone(), entry("new"))
+        .await
+        .unwrap()
+        .data
+        .unwrap();
+    assert_ne!(old.id, new.id);
+    let deletion = delete_access_port(state.clone(), stale())
+        .await
+        .unwrap_err();
+    assert_eq!(deletion.kind, CommandErrorKind::Conflict);
+    let mut stale_edit = entry("stale");
+    stale_edit.id = Some(old.id);
+    stale_edit.port += 1;
+    let err = save_access_port(state.clone(), stale_edit)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, CommandErrorKind::Conflict);
+    assert_eq!(get_access_ports(state).await.data.unwrap(), vec![new]);
 }

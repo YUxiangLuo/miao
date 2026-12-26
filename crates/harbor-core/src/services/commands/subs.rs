@@ -147,90 +147,48 @@ pub async fn get_sub_nodes(state: Arc<AppState>) -> CommandReply<Vec<SubNodesInf
     success("Subscription nodes loaded", groups)
 }
 
-async fn load_live_entries_for_disable(
-    state: &AppState,
-    sub_url: &str,
-    node_name: &str,
-) -> Result<Vec<(String, String)>, super::CommandError> {
-    let Some(snapshot) = read_sub_nodes_snapshot(state).await else {
-        return Err(command_error(
-            CommandErrorKind::InvalidInput,
-            "订阅节点尚未获取，无法设置禁用",
-        ));
-    };
-    let entries: Vec<(String, String)> = live_snapshot_nodes(&snapshot)
-        .map(|(source, name, _)| (source.to_string(), name.to_string()))
-        .collect();
-    let source_id = subscription_source_id(sub_url);
-    if !entries
-        .iter()
-        .any(|(source, name)| source == &source_id && name == node_name)
-    {
-        return Err(command_error(
-            CommandErrorKind::InvalidInput,
-            "订阅中不存在该节点",
-        ));
-    }
-    Ok(entries)
-}
-
-/// 禁用/启用订阅节点（易变层）。本地语义变更：快照零网络重建 + 热应用。
-/// 成功路径会热重启内核；校验失败（订阅/节点不存在、禁用后空池）在事务前拦截。
+/// The node snapshot and the disabled set must come from the same transaction.
+/// Re-enabling a renamed or removed node may still clear a stale entry.
 pub async fn set_node_disabled(state: Arc<AppState>, req: SetNodeDisabledRequest) -> CommandResult {
     super::ensure_initialized(&state)?;
 
-    let old_config = state.config.read().await.clone();
-    // 锁外咨询性校验（快速 400 + 精确报错）；订阅存在性与空池校验在锁内闭包里
-    // 还会基于最新配置权威重查——上锁间隙的并发变更不会逃过校验
-    if !old_config.subs.contains(&req.sub) {
-        return Err(command_error(CommandErrorKind::InvalidInput, "订阅不存在"));
-    }
-    // 存在性校验只约束「禁用」；「启用/清理」按名字移除条目即可，
-    // 必须能清理已失配的条目（节点改名后快照里已不存在）
-    let entries = if req.disabled {
-        load_live_entries_for_disable(&state, &req.sub, &req.name).await?
-    } else {
-        Vec::new()
-    };
-
-    let sub = req.sub.clone();
-    let name = req.name.clone();
-    let disabled = req.disabled;
-    let result = apply_disabled_nodes(&state, move |config| {
-        if !config.subs.contains(&sub) {
+    let result = apply_disabled_nodes(&state, async |config| {
+        if !config.subs.contains(&req.sub) {
             return Err("订阅不存在".to_string());
         }
-        let mut next = config.disabled_nodes.clone();
-        if disabled {
-            if !next
-                .iter()
-                .any(|entry| entry.sub == sub && entry.name == name)
-            {
-                next.push(DisabledNode {
-                    sub: sub.clone(),
-                    name: name.clone(),
-                });
-            }
-            // selector/urltest 不允许空 outbounds；禁用后可用池（订阅剩余 + 有效手动节点）
-            // 为空会生成非法配置。锁内基于最新禁用集计算：并发禁用请求不会叠加出空池
-            let disabled_keys: HashSet<(String, &str)> = next
-                .iter()
-                .map(|entry| (subscription_source_id(&entry.sub), entry.name.as_str()))
-                .collect();
-            let remaining = entries
-                .iter()
-                .filter(|(source, node_name)| {
-                    !disabled_keys.contains(&(source.clone(), node_name.as_str()))
-                })
-                .count();
-            let manual = collect_manual_outbounds(config).0.len();
-            if remaining + manual == 0 {
-                return Err("不能禁用全部节点".to_string());
-            }
-        } else {
-            next.retain(|entry| !(entry.sub == sub && entry.name == name));
+        let target = DisabledNode {
+            sub: req.sub.clone(),
+            name: req.name.clone(),
+        };
+        if !req.disabled {
+            config.disabled_nodes.retain(|entry| entry != &target);
+            return Ok(());
         }
-        config.disabled_nodes = next;
+        let snapshot = read_sub_nodes_snapshot(&state)
+            .await
+            .filter(|snapshot| snapshot.matches_subs(&config.subs))
+            .ok_or_else(|| "订阅节点尚未获取，无法设置禁用".to_string())?;
+        let source_id = subscription_source_id(&req.sub);
+        if !snapshot
+            .live_names
+            .get(&source_id)
+            .is_some_and(|names| names.contains(&req.name))
+        {
+            return Err("订阅中不存在该节点".to_string());
+        }
+        if !config.disabled_nodes.contains(&target) {
+            config.disabled_nodes.push(target);
+        }
+        let disabled: HashSet<_> = config
+            .disabled_nodes
+            .iter()
+            .map(|entry| (subscription_source_id(&entry.sub), entry.name.as_str()))
+            .collect();
+        let has_subscription_node = live_snapshot_nodes(&snapshot)
+            .any(|(source, name, _)| !disabled.contains(&(source.to_owned(), name)));
+        if !has_subscription_node && collect_manual_outbounds(config).0.is_empty() {
+            return Err("不能禁用全部节点".to_string());
+        }
         Ok(())
     })
     .await;
@@ -255,7 +213,7 @@ pub async fn add_sub(state: Arc<AppState>, req: SubRequest) -> CommandResult {
         return Err(command_error(CommandErrorKind::InvalidInput, e));
     }
 
-    edit_subscriptions(&state, false, |subs| {
+    edit_subscriptions(&state, |subs| {
         if subs.contains(&req.url) {
             return Err("Subscription already exists".to_string());
         }
@@ -307,7 +265,7 @@ pub async fn add_subs_batch(
         }
     }
 
-    let (result, _, _) = edit_subscriptions(&state, false, |subs| {
+    let (result, _, _) = edit_subscriptions(&state, |subs| {
         let mut added = 0;
         let mut skipped = 0;
         for url in urls {
@@ -335,7 +293,7 @@ pub async fn add_subs_batch(
 pub async fn delete_sub(state: Arc<AppState>, req: SubRequest) -> CommandResult {
     super::ensure_initialized(&state)?;
 
-    edit_subscriptions(&state, false, |subs| {
+    edit_subscriptions(&state, |subs| {
         let previous = subs.len();
         subs.retain(|url| url != &req.url);
         if previous == subs.len() {

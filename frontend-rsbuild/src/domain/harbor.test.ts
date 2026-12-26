@@ -134,6 +134,7 @@ describe('Harbor domain models', () => {
       accessPorts: [
         {
           id: 'ap-20101',
+          revision: 'rev-1',
           name: '独立端口 01',
           port: 20101,
           outbound: 'us-socks-1',
@@ -189,6 +190,7 @@ describe('Harbor domain models', () => {
       accessPorts: [
         {
           id: 'ap-20101',
+          revision: 'rev-1',
           name: 'Port 1',
           port: 20101,
           outbound: 'us-socks-1',
