@@ -1225,3 +1225,55 @@ fn unique_test_log_path(tag: &str) -> PathBuf {
             .as_nanos()
     ))
 }
+
+#[tokio::test]
+async fn review_open_ai_events_must_not_delay_shutdown() {
+    review_check_shutdown(true).await;
+}
+
+#[tokio::test]
+async fn review_control_closed_subscription() {
+    review_check_shutdown(false).await;
+}
+
+async fn review_check_shutdown(keep_stream: bool) {
+    use std::time::Duration;
+    let root = tempfile::tempdir().unwrap();
+    let handle = spawn_server(RuntimeOptions {
+        open_browser: false,
+        install_tracing: false,
+        bind_port: Some(0),
+        port_fallback: false,
+        config_path: Some(root.path().join("config.yaml")),
+        volatile_path: Some(root.path().join("volatile.yaml")),
+        skip_extract: true,
+        runtime_dir: Some(root.path().join("runtime")),
+        log_path: None,
+    })
+    .await
+    .unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mut stream = http
+        .get(format!("{}/api/ai/events", handle.url()))
+        .send()
+        .await
+        .unwrap();
+    assert!(stream.status().is_success());
+    let first = stream.chunk().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("connected"));
+    let held_stream = keep_stream.then_some(stream);
+    let mut shutdown = tokio::spawn(handle.shutdown());
+    let with_client = tokio::time::timeout(Duration::from_secs(2), &mut shutdown)
+        .await
+        .map(|join| join.unwrap())
+        .is_ok();
+    drop(held_stream);
+    drop(http);
+    if !with_client {
+        tokio::time::timeout(Duration::from_secs(3), shutdown)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    assert!(with_client);
+}

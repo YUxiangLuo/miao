@@ -60,6 +60,8 @@ const HANDOFF_RESPONSE_FLUSH_DELAY: Duration = Duration::from_millis(500);
 const MARKER_STATE_INSTALLED: &str = "installed";
 #[cfg(any(not(windows), test))]
 const MARKER_STATE_BOOTING: &str = "booting";
+#[cfg(any(not(windows), test))]
+const MARKER_STATE_UNTRACKED: &str = "untracked";
 
 #[cfg(any(not(windows), test))]
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -76,7 +78,6 @@ struct UpgradePaths {
     staged: PathBuf,
     backup: PathBuf,
     pending: PathBuf,
-    failed: PathBuf,
 }
 
 #[cfg(not(windows))]
@@ -88,7 +89,6 @@ impl UpgradePaths {
             staged: PathBuf::from(format!("{display}.new")),
             backup: PathBuf::from(format!("{display}.bak")),
             pending: PathBuf::from(format!("{display}.upgrade-pending.json")),
-            failed: PathBuf::from(format!("{display}.failed")),
         }
     }
 }
@@ -96,8 +96,9 @@ impl UpgradePaths {
 #[cfg(any(not(windows), test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PendingUpgradeAction {
-    /// No marker file: remove any legacy `.bak` left by pre-marker releases.
-    CleanLegacyBackup,
+    /// An older installer left a backup of unknown provenance. Never execute
+    /// it automatically. Only the owner of a healthy boot may retire it.
+    ObserveUntracked { pid: u32 },
     /// First boot of the expected upgraded binary: record `booting` + current PID.
     TransitionToBooting { pid: u32 },
     /// Concurrent CLI launch while `boot_pid` is alive, or no backup to restore.
@@ -114,8 +115,12 @@ fn decide_pending_upgrade(
     backup_exists: bool,
     is_pid_alive: impl FnOnce(u32) -> bool,
 ) -> PendingUpgradeAction {
-    let Some(marker) = marker else {
-        return PendingUpgradeAction::CleanLegacyBackup;
+    let Some(marker) = marker.filter(|m| m.state != MARKER_STATE_UNTRACKED) else {
+        return if backup_exists && !marker.and_then(|m| m.boot_pid).is_some_and(is_pid_alive) {
+            PendingUpgradeAction::ObserveUntracked { pid: current_pid }
+        } else {
+            PendingUpgradeAction::KeepBootingWindow
+        };
     };
     if parse_semver_tag(&marker.expected_version) != parse_semver_tag(current_ver) {
         // The activated executable is not the release recorded by the
@@ -148,8 +153,10 @@ fn marker_belongs_to_current_boot(
     current_ver: &str,
     current_pid: u32,
 ) -> bool {
-    marker.state == MARKER_STATE_BOOTING
-        && marker.boot_pid == Some(current_pid)
+    matches!(
+        marker.state.as_str(),
+        MARKER_STATE_BOOTING | MARKER_STATE_UNTRACKED
+    ) && marker.boot_pid == Some(current_pid)
         && parse_semver_tag(&marker.expected_version) == parse_semver_tag(current_ver)
 }
 
@@ -178,15 +185,33 @@ fn upgrade_pending_path(current_exe: &Path) -> PathBuf {
 
 #[cfg(not(windows))]
 fn write_upgrade_pending(path: &Path, pending: &UpgradePending) -> AppResult<()> {
-    let temp = PathBuf::from(format!("{}.tmp", path.display()));
-    let bytes = serde_json::to_vec(pending)?;
-    let mut file = fs::File::create(&temp)
-        .map_err(|e| AppError::context("Failed to create upgrade marker", e))?;
-    std::io::Write::write_all(&mut file, &bytes)
-        .map_err(|e| AppError::context("Failed to write upgrade marker", e))?;
-    file.sync_all()
-        .map_err(|e| AppError::context("Failed to sync upgrade marker", e))?;
-    fs::rename(&temp, path).map_err(|e| AppError::context("Failed to activate upgrade marker", e))
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::Write::write_all(&mut temp, &serde_json::to_vec(pending)?)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path)
+        .map_err(|e| AppError::context("Failed to activate upgrade marker", e.error))?;
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+// Serialize the short on-disk transitions across CLI processes. The directory
+// inode stays the same when the executable and marker are atomically replaced.
+#[cfg(not(windows))]
+fn lock_upgrade_directory(paths: &UpgradePaths) -> AppResult<fs::File> {
+    let dir = fs::File::open(paths.current_exe.parent().unwrap_or_else(|| Path::new(".")))?;
+    dir.lock()?;
+    Ok(dir)
+}
+
+#[cfg(not(windows))]
+fn restore_upgrade_backup(paths: &UpgradePaths, dir: &fs::File) -> AppResult<()> {
+    // Never move the live path out of the way, even during rollback.
+    fs::rename(&paths.backup, &paths.current_exe)
+        .map_err(|e| AppError::context("Failed to restore previous binary", e))?;
+    dir.sync_all()?;
+    let _ = fs::remove_file(&paths.pending);
+    Ok(())
 }
 
 /// Reconcile a previous self-upgrade before normal startup. The first boot of
@@ -201,18 +226,52 @@ fn upgrade_requires_rollback(current_exe: &Path) -> AppResult<bool> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => return Err(AppError::context("Failed to read upgrade marker", err)),
     };
+    // A hard link still pointing to the live inode means publication never
+    // happened. Removing that extra name cannot lose the old executable.
+    #[cfg(unix)]
+    if let (Ok(current), Ok(backup)) = (
+        fs::metadata(current_exe),
+        fs::symlink_metadata(&paths.backup),
+    ) {
+        use std::os::unix::fs::MetadataExt;
+        if current.dev() == backup.dev() && current.ino() == backup.ino() {
+            fs::remove_file(&paths.backup)?;
+            let _ = fs::remove_file(&paths.pending);
+            let _ = fs::remove_file(&paths.staged);
+            return Ok(false);
+        }
+    }
+    let backup_exists = paths.backup.try_exists()?;
+    if !backup_exists
+        && pending.as_ref().is_some_and(|marker| {
+            matches!(
+                marker.state.as_str(),
+                MARKER_STATE_INSTALLED | MARKER_STATE_BOOTING | MARKER_STATE_UNTRACKED
+            ) && !marker.boot_pid.is_some_and(process_is_alive)
+        })
+    {
+        // A completed rollback or a previous health acknowledgement can be
+        // interrupted between consuming the backup and retiring its journal.
+        fs::remove_file(&paths.pending)?;
+        return Ok(false);
+    }
     let action = decide_pending_upgrade(
         pending.as_ref(),
         &current_version(),
         std::process::id(),
-        paths.backup.exists(),
+        backup_exists,
         process_is_alive,
     );
     match action {
-        PendingUpgradeAction::CleanLegacyBackup => {
-            if paths.backup.exists() {
-                let _ = fs::remove_file(&paths.backup);
-            }
+        PendingUpgradeAction::ObserveUntracked { pid } => {
+            write_upgrade_pending(
+                &paths.pending,
+                &UpgradePending {
+                    expected_version: current_version(),
+                    state: MARKER_STATE_UNTRACKED.to_owned(),
+                    boot_pid: Some(pid),
+                },
+            )?;
             Ok(false)
         }
         PendingUpgradeAction::TransitionToBooting { pid } => {
@@ -230,20 +289,16 @@ fn upgrade_requires_rollback(current_exe: &Path) -> AppResult<bool> {
 #[cfg(not(windows))]
 pub fn reconcile_pending_upgrade() -> AppResult<()> {
     let current_exe = std::env::current_exe()?;
+    let paths = UpgradePaths::for_exe(&current_exe);
+    if !paths.pending.try_exists()? && !paths.backup.try_exists()? {
+        return Ok(());
+    }
+    let dir = lock_upgrade_directory(&paths)?;
     if !upgrade_requires_rollback(&current_exe)? {
         return Ok(());
     }
-
-    let paths = UpgradePaths::for_exe(&current_exe);
-    let _ = fs::remove_file(&paths.failed);
-    fs::rename(&paths.current_exe, &paths.failed)
-        .map_err(|e| AppError::context("Failed to move unhealthy upgraded binary", e))?;
-    if let Err(err) = fs::rename(&paths.backup, &paths.current_exe) {
-        let _ = fs::rename(&paths.failed, &paths.current_exe);
-        return Err(AppError::context("Failed to restore previous binary", err));
-    }
-    let _ = fs::remove_file(&paths.pending);
-    let _ = fs::remove_file(&paths.failed);
+    restore_upgrade_backup(&paths, &dir)?;
+    drop(dir);
     let args: Vec<String> = std::env::args().collect();
     let err = exec_replace(std::process::Command::new(&paths.current_exe).args(&args[1..]));
     Err(AppError::message(format!(
@@ -270,6 +325,12 @@ pub fn mark_upgrade_healthy() {}
 #[cfg(not(windows))]
 fn mark_upgrade_healthy_at(current_exe: &Path) {
     let paths = UpgradePaths::for_exe(current_exe);
+    if !paths.pending.exists() {
+        return;
+    }
+    let Ok(dir) = lock_upgrade_directory(&paths) else {
+        return;
+    };
     let Ok(bytes) = fs::read(&paths.pending) else {
         return;
     };
@@ -281,8 +342,13 @@ fn mark_upgrade_healthy_at(current_exe: &Path) {
     if !marker_belongs_to_current_boot(&marker, &current_version(), std::process::id()) {
         return;
     }
+    // Make the acknowledgement durable first. A leftover untracked backup is
+    // harmless, while an old booting marker could trigger a spurious rollback.
+    if let Err(err) = fs::remove_file(&paths.pending).and_then(|()| dir.sync_all()) {
+        warn!(%err, "Could not persist upgrade health confirmation");
+        return;
+    }
     let _ = fs::remove_file(paths.backup);
-    let _ = fs::remove_file(paths.pending);
 }
 
 /// 流式下载到临时文件并增量 SHA256；成功时文件已关闭且校验通过。
@@ -1202,11 +1268,16 @@ fn release_is_newer_than_current(current: &str, release_tag: &str) -> bool {
 async fn verify_temp_binary_executable(temp_path: &Path, tag_name: &str) -> AppResult<()> {
     set_executable(temp_path).map_err(|e| AppError::context("Failed to chmod temp binary", e))?;
 
-    let output = tokio::process::Command::new(temp_path)
-        .arg("--version")
-        .output()
-        .await
-        .map_err(|e| AppError::context("Failed to run new binary --version", e))?;
+    let output = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new(temp_path)
+            .arg("--version")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| AppError::message("New binary --version timed out"))?
+    .map_err(|e| AppError::context("Failed to run new binary --version", e))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1230,13 +1301,14 @@ async fn verify_temp_binary_executable(temp_path: &Path, tag_name: &str) -> AppR
 
 #[cfg(any(not(windows), test))]
 fn stdout_version_matches_release(stdout: &str, tag_name: &str) -> bool {
-    let lower = stdout.to_ascii_lowercase();
-    if !lower.contains("harbor") {
+    let mut fields = stdout.split_whitespace();
+    let (Some("harbor" | "harbor-cli"), Some(version), None) =
+        (fields.next(), fields.next(), fields.next())
+    else {
         return false;
-    }
-    let tag_trim = tag_name.trim();
-    let no_v = tag_trim.strip_prefix('v').unwrap_or(tag_trim);
-    stdout.contains(tag_trim) || stdout.contains(no_v)
+    };
+    parse_semver_tag(tag_name.trim())
+        .is_some_and(|expected| parse_semver_tag(version) == Some(expected))
 }
 
 #[cfg(not(windows))]
@@ -1265,17 +1337,16 @@ async fn stage_verified_binary(temp_path: &Path, staged_path: &Path) -> AppResul
 
 #[cfg(not(windows))]
 fn install_staged_upgrade(paths: &UpgradePaths, expected_version: &str) -> AppResult<()> {
-    if paths.backup.exists() {
+    let dir = lock_upgrade_directory(paths)?;
+    if paths.backup.try_exists()? || paths.pending.try_exists()? {
         return Err(AppError::message(
-            "A previous upgrade backup is still pending; restart harbor before upgrading again",
+            "A previous upgrade is still pending; restart harbor before upgrading again",
         ));
     }
-    fs::rename(&paths.current_exe, &paths.backup)
-        .map_err(|e| AppError::context("Failed to backup current binary", e))?;
-    if let Err(err) = fs::rename(&paths.staged, &paths.current_exe) {
-        let _ = fs::rename(&paths.backup, &paths.current_exe);
-        return Err(AppError::context("Failed to activate new binary", err));
-    }
+    // Keep the entry point live. Syncing the marker also persists the backup
+    // directory entry before the only rename that changes the executable.
+    fs::hard_link(&paths.current_exe, &paths.backup)
+        .map_err(|e| AppError::context("Failed to retain current binary", e))?;
     if let Err(err) = write_upgrade_pending(
         &paths.pending,
         &UpgradePending {
@@ -1284,9 +1355,19 @@ fn install_staged_upgrade(paths: &UpgradePaths, expected_version: &str) -> AppRe
             boot_pid: None,
         },
     ) {
-        let _ = fs::remove_file(&paths.current_exe);
-        let _ = fs::rename(&paths.backup, &paths.current_exe);
+        let _ = fs::remove_file(&paths.pending);
+        let _ = fs::remove_file(&paths.backup);
         return Err(err);
+    }
+    if let Err(err) = fs::rename(&paths.staged, &paths.current_exe) {
+        let _ = fs::remove_file(&paths.pending);
+        let _ = fs::remove_file(&paths.backup);
+        return Err(AppError::context("Failed to activate new binary", err));
+    }
+    // After publication the new entry is live. Never report an ordinary
+    // install failure and resume under a different on-disk binary.
+    if let Err(err) = dir.sync_all() {
+        warn!(%err, "Upgrade published but directory sync failed; retaining recovery marker");
     }
     Ok(())
 }
@@ -1331,11 +1412,10 @@ async fn run_delayed_upgrade_handoff(
     let Some(err) = result else {
         // Shutdown won after installation but before exec. Do not replace
         // its process out from under it; restore the on-disk old executable.
-        match fs::rename(&paths.backup, &paths.current_exe) {
-            Ok(()) => {
-                let _ = fs::remove_file(&paths.pending);
-            }
-            Err(err) => error!(%err, "Failed to restore cancelled upgrade backup"),
+        if let Err(err) =
+            lock_upgrade_directory(&paths).and_then(|dir| restore_upgrade_backup(&paths, &dir))
+        {
+            error!(%err, "Failed to restore cancelled upgrade backup");
         }
         info!("Upgrade handoff cancelled by shutdown");
         return;
@@ -1344,9 +1424,10 @@ async fn run_delayed_upgrade_handoff(
     error!("Failed to exec new binary: {}", err);
     error!("Attempting to restore from backup...");
 
-    if fs::rename(&paths.backup, &paths.current_exe).is_ok() {
-        let _ = fs::remove_file(&paths.pending);
-        let _ = set_executable(&paths.current_exe);
+    if lock_upgrade_directory(&paths)
+        .and_then(|dir| restore_upgrade_backup(&paths, &dir))
+        .is_ok()
+    {
         error!("Restored from backup, restarting with old version...");
         if state
             .lifecycle
@@ -1430,7 +1511,21 @@ pub async fn upgrade_binary(state: &Arc<AppState>) -> AppResult<String> {
     }
 
     let paths = UpgradePaths::for_exe(&std::env::current_exe()?);
-    stage_verified_binary(temp_path, &paths.staged).await?;
+    // The staged name is shared by all CLI profiles. Reserve it before
+    // touching a file another verified installer could still publish.
+    let staging_owner = fs::File::open(&paths.current_exe)?;
+    if let Err(err) = staging_owner.try_lock() {
+        let _ = tokio::fs::remove_file(temp_path).await;
+        return Err(AppError::context(
+            "Could not reserve the upgrade staging path",
+            std::io::Error::from(err),
+        ));
+    }
+    if let Err(err) = stage_verified_binary(temp_path, &paths.staged).await {
+        let _ = fs::remove_file(&paths.staged);
+        let _ = tokio::fs::remove_file(temp_path).await;
+        return Err(err);
+    }
 
     // Close admission and drain all OTHER accepted writes before taking the
     // transaction lock. The shared request lease survives into delayed exec,
@@ -1459,6 +1554,7 @@ pub async fn upgrade_binary(state: &Arc<AppState>) -> AppResult<String> {
         );
     }
 
+    drop(staging_owner);
     info!(
         from_version = %current,
         to_version = %cached_release.tag_name,

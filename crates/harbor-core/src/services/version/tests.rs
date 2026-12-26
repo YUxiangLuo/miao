@@ -675,7 +675,7 @@ fn version_info_includes_linux_asset_url_when_upgrade_supported() {
 fn decide_pending_upgrade_covers_all_marker_and_backup_combinations() {
     assert_eq!(
         decide_pending_upgrade(None, "v1.0.0", 42, true, |_| false),
-        PendingUpgradeAction::CleanLegacyBackup
+        PendingUpgradeAction::ObserveUntracked { pid: 42 }
     );
     let installed = UpgradePending {
         expected_version: "1.0.0".to_string(),
@@ -713,4 +713,132 @@ fn decide_pending_upgrade_covers_all_marker_and_backup_combinations() {
         decide_pending_upgrade(Some(&booting), "v1.0.0", 200, false, |_| false),
         PendingUpgradeAction::KeepBootingWindow
     );
+}
+
+#[test]
+fn review_version_output_requires_exact_version() {
+    for actual in [
+        "harbor v0.58.10",
+        "harbor v0.58.1-rc.1",
+        "harbor v0.58.1 (extra)",
+        "harbor v0.58.1\nwarning",
+        "other-harbor v0.58.1",
+    ] {
+        assert!(
+            !stdout_version_matches_release(actual, "v0.58.1"),
+            "{actual}"
+        );
+    }
+    assert!(stdout_version_matches_release(
+        "harbor 0.58.1-rc.1\n",
+        "v0.58.1-rc.1"
+    ));
+    assert!(!stdout_version_matches_release("harbor invalid", "invalid"));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn review_backup_after_interrupted_install() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = super::UpgradePaths::for_exe(&root.path().join("harbor"));
+    std::fs::write(&paths.current_exe, b"candidate").unwrap();
+    std::fs::write(&paths.backup, b"previous").unwrap();
+    // Older releases could publish the executable before creating a marker.
+    assert!(!upgrade_requires_rollback(&paths.current_exe).unwrap());
+    assert_eq!(std::fs::read(&paths.backup).unwrap(), b"previous");
+    let mut marker: UpgradePending =
+        serde_json::from_slice(&std::fs::read(&paths.pending).unwrap()).unwrap();
+    marker.boot_pid = Some(u32::MAX);
+    write_upgrade_pending(&paths.pending, &marker).unwrap();
+    assert!(!upgrade_requires_rollback(&paths.current_exe).unwrap());
+    assert!(paths.backup.exists());
+    mark_upgrade_healthy_at(&paths.current_exe);
+    assert!(!paths.backup.exists() && !paths.pending.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn upgrade_interrupted_before_atomic_publish_preserves_the_live_path() {
+    use std::fs;
+    for marker_written in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = super::UpgradePaths::for_exe(&root.path().join("harbor"));
+        fs::write(&paths.current_exe, b"previous").unwrap();
+        fs::write(&paths.staged, b"candidate").unwrap();
+        fs::hard_link(&paths.current_exe, &paths.backup).unwrap();
+        if marker_written {
+            write_upgrade_pending(
+                &paths.pending,
+                &UpgradePending {
+                    expected_version: "v99.0.0".into(),
+                    state: super::MARKER_STATE_INSTALLED.into(),
+                    boot_pid: None,
+                },
+            )
+            .unwrap();
+        }
+        assert!(!upgrade_requires_rollback(&paths.current_exe).unwrap());
+        assert_eq!(fs::read(&paths.current_exe).unwrap(), b"previous");
+        assert!(!paths.pending.exists() && !paths.backup.exists() && !paths.staged.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn upgrade_publish_and_rollback_failures_keep_a_reachable_executable() {
+    use std::fs;
+    let root = tempfile::tempdir().unwrap();
+    let mut paths = super::UpgradePaths::for_exe(&root.path().join("harbor"));
+    fs::write(&paths.current_exe, b"previous").unwrap();
+    // A marker cannot be created in a missing directory.
+    let pending = paths.pending.clone();
+    paths.pending = root.path().join("missing/marker");
+    fs::write(&paths.staged, b"candidate").unwrap();
+    assert!(super::install_staged_upgrade(&paths, &current_version()).is_err());
+    assert_eq!(fs::read(&paths.current_exe).unwrap(), b"previous");
+    assert!(!paths.backup.exists() && paths.staged.exists());
+    // Publication fails after the marker is durable.
+    paths.pending = pending;
+    fs::remove_file(&paths.staged).unwrap();
+    assert!(super::install_staged_upgrade(&paths, &current_version()).is_err());
+    assert_eq!(fs::read(&paths.current_exe).unwrap(), b"previous");
+    assert!(!paths.pending.exists() && !paths.backup.exists());
+
+    fs::write(&paths.staged, b"candidate").unwrap();
+    super::install_staged_upgrade(&paths, &current_version()).unwrap();
+    assert_eq!(fs::read(&paths.current_exe).unwrap(), b"candidate");
+    assert_eq!(fs::read(&paths.backup).unwrap(), b"previous");
+    assert!(!upgrade_requires_rollback(&paths.current_exe).unwrap());
+    let dir = super::lock_upgrade_directory(&paths).unwrap();
+    let backup = paths.backup.clone();
+    paths.backup = root.path().join("missing/backup");
+    assert!(super::restore_upgrade_backup(&paths, &dir).is_err());
+    assert_eq!(fs::read(&paths.current_exe).unwrap(), b"candidate");
+    assert!(paths.pending.exists());
+    paths.backup = backup;
+    super::restore_upgrade_backup(&paths, &dir).unwrap();
+    assert_eq!(fs::read(&paths.current_exe).unwrap(), b"previous");
+    assert!(!paths.pending.exists() && !paths.backup.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn rollback_interrupted_after_rename_allows_future_installation() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = super::UpgradePaths::for_exe(&root.path().join("harbor"));
+    std::fs::write(&paths.current_exe, b"restored").unwrap();
+    write_upgrade_pending(
+        &paths.pending,
+        &UpgradePending {
+            expected_version: "v99.0.0".into(),
+            state: super::MARKER_STATE_BOOTING.into(),
+            boot_pid: Some(u32::MAX),
+        },
+    )
+    .unwrap();
+    assert!(!upgrade_requires_rollback(&paths.current_exe).unwrap());
+    assert!(!paths.pending.exists());
+    std::fs::write(&paths.staged, b"next").unwrap();
+    super::install_staged_upgrade(&paths, &current_version()).unwrap();
+    assert_eq!(std::fs::read(&paths.backup).unwrap(), b"restored");
 }

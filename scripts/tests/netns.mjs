@@ -144,6 +144,10 @@ function serviceAlive() {
 }
 
 async function shutdownWithDisconnectedVps() {
+  const events = await fetch('http://127.0.0.1:6161/api/ai/events', { signal: AbortSignal.timeout(15000) })
+  assert.equal(events.status, 200)
+  const reader = events.body.getReader()
+  assert.equal((await reader.read()).done, false, 'AI event stream is connected before shutdown')
   const body = JSON.stringify({ ip: '203.0.113.10', password: 'isolated-test-password' })
   const socket = createConnection({ host: '127.0.0.1', port: 6161 })
   try {
@@ -182,7 +186,8 @@ async function shutdownWithDisconnectedVps() {
   const saved = Bun.YAML.parse(readFileSync('/tmp/harbor-smoke.yaml', 'utf8'))
   assert(saved.nodes.some(node => JSON.parse(node).server === '203.0.113.10'), 'VPS node committed before process exit')
   assert.equal(existsSync('/sys/class/net/sing-tun'), false, 'shutdown removes TUN')
-  console.log('PASS SIGTERM drains disconnected VPS write, rejects later writes and removes TUN')
+  assert.equal((await reader.read()).done, true, 'shutdown closes the AI event stream')
+  console.log('PASS SIGTERM closes AI events, drains disconnected VPS write, rejects later writes and removes TUN')
 }
 
 async function shutdownWithIncompleteBody() {

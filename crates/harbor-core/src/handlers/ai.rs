@@ -11,7 +11,7 @@ use axum::{
     },
     Json,
 };
-use futures::stream;
+use futures::{stream, StreamExt};
 use serde_json::json;
 
 use crate::models::{
@@ -214,6 +214,11 @@ pub async fn stream_ai_events(State(state): State<Arc<AppState>>) -> Response {
         },
     );
 
+    // Graceful HTTP shutdown waits for response bodies too. Do not keep the
+    // server alive waiting for another broadcast from a stopped companion.
+    let event_stream = event_stream.take_until(async move {
+        state.lifecycle.wait_for_shutdown().await;
+    });
     let sse = Sse::new(event_stream).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))
