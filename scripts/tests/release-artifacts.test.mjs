@@ -1,3 +1,4 @@
+import { zstdCompressSync } from 'node:zlib'
 import { afterEach, expect, test } from 'bun:test'
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -194,10 +195,25 @@ test('stages, verifies and summarizes all 5 Zstd AI companion bundles when prese
   // Rejects when requireAi is true and companion files are missing or partial
   expect(() => assembleRelease(stage, commit, 'v1.2.3', { requireAi: true })).toThrow('Incomplete AI companion')
 
-  const zstdStub = Buffer.alloc(64)
-  zstdStub.set([0x28, 0xb5, 0x2f, 0xfd], 0)
   const rawZst = join(root, 'sample-companion.zst')
-  writeFileSync(rawZst, zstdStub)
+  function makeBundle(name) {
+    if (name.includes('windows')) return zstdCompressSync(makePeStub(0x8664))
+    const elf = Buffer.alloc(192)
+    elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1])
+    elf.writeUInt16LE(name.includes('arm64') ? 183 : 62, 18)
+    elf.writeBigUInt64LE(64n, 32)
+    elf.writeUInt16LE(56, 54)
+    elf.writeUInt16LE(1, 56)
+    elf.writeUInt32LE(3, 64)
+    elf.writeBigUInt64LE(120n, 72)
+    const loader = name.includes('musl') ? '/lib/ld-musl-test.so' : '/lib64/ld-linux-test.so'
+    elf.writeBigUInt64LE(BigInt(loader.length + 1), 96)
+    elf.write(loader, 120)
+    return zstdCompressSync(elf)
+  }
+  writeFileSync(rawZst, makeBundle(AI_COMPANION_ASSETS[0]))
+  expect(() => stageAiCompanion(stage, AI_COMPANION_ASSETS[1], rawZst)).toThrow('runtime')
+  expect(() => stageAiCompanion(stage, AI_COMPANION_ASSETS[2], rawZst)).toThrow('ELF')
 
   // Rejects partial companion staging even without requireAi
   stageAiCompanion(stage, AI_COMPANION_ASSETS[0], rawZst)
@@ -205,6 +221,7 @@ test('stages, verifies and summarizes all 5 Zstd AI companion bundles when prese
 
   // Complete all 5 companion assets
   for (const name of AI_COMPANION_ASSETS) {
+    writeFileSync(rawZst, makeBundle(name))
     stageAiCompanion(stage, name, rawZst)
   }
 

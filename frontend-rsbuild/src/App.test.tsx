@@ -129,7 +129,9 @@ describe('Harbor Console integration', () => {
         name: '测试环境 01',
         port: 20101,
         outbound: 'uk-offline-node',
-        has_auth: false,
+        username: 'local-user',
+        password: 'local-secret',
+        has_auth: true,
         blocked: true,
       },
     ]
@@ -221,6 +223,26 @@ describe('Harbor Console integration', () => {
     await user.click(screen.getByRole('button', { name: '查看分流隔离' }))
 
     expect(await screen.findByText('测试环境 01')).toBeInTheDocument()
+
+    const confirmAuth = rs.fn(() => false)
+    rs.stubGlobal('confirm', confirmAuth)
+    await user.click(screen.getByRole('button', { name: '编辑独立端口 测试环境 01' }))
+    const username = await screen.findByLabelText('认证用户名（可选）')
+    const password = screen.getByLabelText('认证密码（可选）')
+    expect(username).toHaveValue('local-user')
+    expect(password).toHaveValue('local-secret')
+    const savePort = screen.getByRole('button', { name: '保存修改' })
+    await user.clear(password)
+    expect(savePort).toBeDisabled()
+    await user.type(password, 'new-secret')
+    await user.click(savePort)
+    expect(confirmAuth).toHaveBeenCalledWith(expect.stringContaining('确认更换'))
+    await user.clear(username)
+    await user.clear(password)
+    await user.click(savePort)
+    expect(confirmAuth).toHaveBeenCalledWith(expect.stringContaining('确认移除'))
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/access-ports', expect.objectContaining({ method: 'POST' }))
+    await user.click(screen.getByRole('button', { name: '关闭独立端口窗口' }))
 
     await user.click(screen.getByRole('button', { name: '新建端口' }))
     await user.type(screen.getByPlaceholderText('例如：独立浏览器 01'), '独立浏览器 02')

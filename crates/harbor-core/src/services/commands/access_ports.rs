@@ -77,6 +77,23 @@ pub async fn save_access_port(
     state: Arc<AppState>,
     req: SaveAccessPortRequest,
 ) -> CommandResult<AccessPortStatus> {
+    save_port(state, req, false).await
+}
+
+/// The agent never receives or edits credentials. Merge under the same
+/// config_update lock used for validation and commit, including concurrent edits.
+pub(crate) async fn save_from_assistant(
+    state: Arc<AppState>,
+    req: SaveAccessPortRequest,
+) -> CommandResult<AccessPortStatus> {
+    save_port(state, req, true).await
+}
+
+async fn save_port(
+    state: Arc<AppState>,
+    req: SaveAccessPortRequest,
+    preserve_auth: bool,
+) -> CommandResult<AccessPortStatus> {
     super::ensure_initialized(&state)?;
 
     let name = req.name.trim();
@@ -159,7 +176,7 @@ pub async fn save_access_port(
         ));
     }
 
-    let next_entry = AccessPortConfig {
+    let mut next_entry = AccessPortConfig {
         id: id.clone(),
         name: name.to_string(),
         port: req.port,
@@ -174,8 +191,18 @@ pub async fn save_access_port(
         .iter_mut()
         .find(|item| item.id == id)
     {
+        if preserve_auth {
+            next_entry.username.clone_from(&existing.username);
+            next_entry.password.clone_from(&existing.password);
+        }
         *existing = next_entry.clone();
     } else {
+        if preserve_auth && req.id.is_some() {
+            return Err(command_error(
+                CommandErrorKind::Conflict,
+                "端口已变更，请重新查询",
+            ));
+        }
         edit.candidate.access_ports.push(next_entry.clone());
     }
 

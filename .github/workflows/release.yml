@@ -199,11 +199,17 @@ jobs:
           bun install --cwd ai-agent --frozen-lockfile
           bun run --cwd ai-agent typecheck
           bun test --cwd ai-agent
-          bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai.exe --zst --zst-out dist/ai-bin/harbor-ai-windows-amd64.exe.zst
+          bun ai-agent/build.ts --outfile dist/ai-bin/harbor-ai.exe --zst --zst-out dist/ai-bin/harbor-ai-windows-amd64.exe.zst
           ai_ver=$(./dist/ai-bin/harbor-ai.exe --version)
           echo "Windows AI companion smoke test: $ai_ver"
           [[ "$ai_ver" == *"harbor-ai ${{ needs.preflight.outputs.tag }}"* ]]
           bun scripts/lib/release-artifacts.mjs stage-ai dist/windows harbor-ai-windows-amd64.exe.zst dist/ai-bin/harbor-ai-windows-amd64.exe.zst
+      - name: Verify Windows AI installation and chat against a local model
+        shell: bash
+        run: |
+          HARBOR_AI_TEST_ARCHIVE=$(cygpath -am dist/windows/harbor-ai-windows-amd64.exe.zst)
+          export HARBOR_AI_TEST_ARCHIVE
+          cargo test -p harbor-core --locked --lib compiled_companion_roundtrip -- --ignored
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
@@ -220,12 +226,22 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.commit }}
       - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ai-integration-amd64
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - uses: taiki-e/install-action@cargo-zigbuild
       - name: Build & smoke-test Linux amd64 glibc AoT companion
         run: |
           bun install --cwd ai-agent --frozen-lockfile
           bun run --cwd ai-agent typecheck
           bun test --cwd ai-agent
-          bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai-glibc --zst --zst-out dist/ai-bin/harbor-ai-linux-amd64-glibc.zst
+          bun ai-agent/build.ts --outfile dist/ai-bin/harbor-ai-glibc --zst --zst-out dist/ai-bin/harbor-ai-linux-amd64-glibc.zst
           chmod +x dist/ai-bin/harbor-ai-glibc
           ai_ver=$(./dist/ai-bin/harbor-ai-glibc --version)
           echo "Linux amd64 glibc AI companion smoke test: $ai_ver"
@@ -234,13 +250,15 @@ jobs:
       - name: Build & smoke-test Linux amd64 musl AoT companion in Alpine
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work oven/bun:alpine sh -eu -c '
-            bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai-musl --zst --zst-out dist/ai-bin/harbor-ai-linux-amd64-musl.zst
+            bun ai-agent/build.ts --outfile dist/ai-bin/harbor-ai-musl --zst --zst-out dist/ai-bin/harbor-ai-linux-amd64-musl.zst
             chmod +x dist/ai-bin/harbor-ai-musl
             ai_ver=$(./dist/ai-bin/harbor-ai-musl --version)
             echo "Linux amd64 musl AI companion smoke test: $ai_ver"
             case "$ai_ver" in *"harbor-ai ${{ needs.preflight.outputs.tag }}"*) ;; *) exit 1 ;; esac
           '
           bun scripts/lib/release-artifacts.mjs stage-ai dist/ai-linux-amd64 harbor-ai-linux-amd64-musl.zst dist/ai-bin/harbor-ai-linux-amd64-musl.zst
+      - name: Verify both AI archives against the installer and a local model
+        run: bash scripts/tests/ai-release.sh dist/ai-linux-amd64
       - uses: actions/upload-artifact@v4
         with:
           name: release-ai-linux-amd64
@@ -257,12 +275,22 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.commit }}
       - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ai-integration-arm64
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - uses: taiki-e/install-action@cargo-zigbuild
       - name: Build & smoke-test Linux arm64 glibc AoT companion
         run: |
           bun install --cwd ai-agent --frozen-lockfile
           bun run --cwd ai-agent typecheck
           bun test --cwd ai-agent
-          bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai-glibc --zst --zst-out dist/ai-bin/harbor-ai-linux-arm64-glibc.zst
+          bun ai-agent/build.ts --outfile dist/ai-bin/harbor-ai-glibc --zst --zst-out dist/ai-bin/harbor-ai-linux-arm64-glibc.zst
           chmod +x dist/ai-bin/harbor-ai-glibc
           ai_ver=$(./dist/ai-bin/harbor-ai-glibc --version)
           echo "Linux arm64 glibc AI companion smoke test: $ai_ver"
@@ -271,13 +299,15 @@ jobs:
       - name: Build & smoke-test Linux arm64 musl AoT companion in Alpine
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" -w /work oven/bun:alpine sh -eu -c '
-            bun run --cwd ai-agent build.ts --outfile dist/ai-bin/harbor-ai-musl --zst --zst-out dist/ai-bin/harbor-ai-linux-arm64-musl.zst
+            bun ai-agent/build.ts --outfile dist/ai-bin/harbor-ai-musl --zst --zst-out dist/ai-bin/harbor-ai-linux-arm64-musl.zst
             chmod +x dist/ai-bin/harbor-ai-musl
             ai_ver=$(./dist/ai-bin/harbor-ai-musl --version)
             echo "Linux arm64 musl AI companion smoke test: $ai_ver"
             case "$ai_ver" in *"harbor-ai ${{ needs.preflight.outputs.tag }}"*) ;; *) exit 1 ;; esac
           '
           bun scripts/lib/release-artifacts.mjs stage-ai dist/ai-linux-arm64 harbor-ai-linux-arm64-musl.zst dist/ai-bin/harbor-ai-linux-arm64-musl.zst
+      - name: Verify both AI archives against the installer and a local model
+        run: bash scripts/tests/ai-release.sh dist/ai-linux-arm64
       - uses: actions/upload-artifact@v4
         with:
           name: release-ai-linux-arm64

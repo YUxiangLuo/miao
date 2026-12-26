@@ -16,11 +16,11 @@ import {
 } from "./approval.ts";
 import {
   createDeepSeekModels,
-  DEEPSEEK_CHAT_MODEL,
+  DEEPSEEK_MODEL,
   DEEPSEEK_PROVIDER_ID,
-  DEEPSEEK_REASONER_MODEL,
   DeepSeekProtocolExtension,
 } from "./deepseek.ts";
+import { extractShareLinksFromText } from "./shareLinks.ts";
 import { openBunSqliteStorage, type BunSqliteDatabase } from "./storage.ts";
 import {
   buildHarborToolsExtension,
@@ -189,7 +189,7 @@ export class HarborAiEngine {
       agent: {
         model: {
           provider: DEEPSEEK_PROVIDER_ID,
-          modelId: DEEPSEEK_CHAT_MODEL,
+          modelId: DEEPSEEK_MODEL,
         },
         maxTurns: 20,
       },
@@ -253,6 +253,14 @@ export class HarborAiEngine {
       throw new Error("消息内容不能为空");
     }
 
+    // Keep credentials out of both the durable input log and provider history.
+    // Dedicated local forms handle private links and secrets.
+    const links = extractShareLinksFromText(trimmed);
+    if (links.nodes.length || links.failures.length ||
+        /(?:\bsk-[A-Za-z0-9_-]{10,}|(?:password|passwd|密码|token|api[_ -]?key)\s*["']?\s*[:=：]\s*\S|https?:\/\/[^\s/]+(?:@|\/[^\s]+)|\S+:\d{1,5}:[^\s:]+:\S+)/iu.test(trimmed)) {
+      throw new Error("检测到链接或凭据，消息未发送。请使用本地节点导入、订阅或认证设置。");
+    }
+
     // If a previous approval was left hanging and the user sends a new prompt instead,
     // deny the parked tool call first so the conversation cleanly moves forward.
     if (this.currentSession.pending_approval) {
@@ -266,7 +274,7 @@ export class HarborAiEngine {
       {
         model: {
           provider: DEEPSEEK_PROVIDER_ID,
-          modelId: thinking ? DEEPSEEK_REASONER_MODEL : DEEPSEEK_CHAT_MODEL,
+          modelId: DEEPSEEK_MODEL,
         },
         thinkingLevel: thinking ? "high" : "off",
         maxTurns: 20,

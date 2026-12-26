@@ -147,7 +147,7 @@ export function useAiAssistant(data: AppData) {
 
   const isPluginUsable = createMemo(() => {
     const state = aiStatus().plugin.state
-    return state === 'installed' || state === 'outdated'
+    return state === 'installed'
   })
 
   const isReadyToChat = createMemo(() => aiStatus().key.configured && isPluginUsable())
@@ -372,7 +372,7 @@ export function useAiAssistant(data: AppData) {
         },
       }))
       data.showToast(
-        verify ? 'DeepSeek API Key 校验通过并已加密保存' : 'DeepSeek API Key 已保存',
+        saved.verified ? '已确认密钥可访问 DeepSeek Flash，密钥已保存到本机' : '密钥已保存到本机，尚未联网验证',
         'success',
       )
       return true
@@ -545,7 +545,7 @@ export function useAiAssistant(data: AppData) {
       if (fetchedSession) currentSession = fetchedSession
     }
 
-    const pluginOk = currentStatus.plugin.state === 'installed' || currentStatus.plugin.state === 'outdated'
+    const pluginOk = currentStatus.plugin.state === 'installed'
     if (
       currentStatus.key.configured
       && pluginOk
@@ -642,6 +642,7 @@ export function useAiAssistant(data: AppData) {
       setSessionLoaded(true)
       setAiStatus((prev) => ({
         ...prev,
+        process_running: false,
         active_turn: false,
       }))
       return true

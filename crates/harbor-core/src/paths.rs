@@ -45,7 +45,7 @@ impl RuntimePaths {
             max_multiplier_preference: runtime_dir.join(".max_multiplier"),
             ai_plugin_dir: runtime_dir.join("ai"),
             ai_secret: runtime_dir.join("ai-secret.json"),
-            ai_db: runtime_dir.join("ai.sqlite"),
+            ai_db: runtime_dir.join("ai-v2.sqlite"),
             runtime_dir,
         }
     }

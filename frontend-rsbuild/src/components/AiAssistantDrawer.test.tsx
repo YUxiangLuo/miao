@@ -372,7 +372,7 @@ describe('Built-in AI Copilot Drawer & Lifecycle Integration', () => {
     expect(thinkingSwitch).toHaveAttribute('aria-checked', 'true')
     expect(window.localStorage.getItem('harbor-ai-thinking')).toBe('1')
 
-    const composer = within(drawer).getByRole('textbox', { name: '向 AI 助手提问或粘贴分享链接' })
+    const composer = within(drawer).getByRole('textbox', { name: '向 AI 助手提问' })
     await user.type(composer, '帮我停止代理服务')
     await user.click(within(drawer).getByRole('button', { name: '发送' }))
 

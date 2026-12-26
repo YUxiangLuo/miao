@@ -193,10 +193,36 @@ if (role === '--upstream') {
     writeFileSync('/tmp/studio.yaml', Bun.YAML.stringify({ nodes: nodes.map(node => JSON.stringify(node)), route_mode: 'rule' }))
     async function startApp(name) {
       // Trust only a fixture certificate in this test process tree, not on the host.
-      app = spawn(['/run/harbor-cli', '--config', '/tmp/studio.yaml'], name, { ...process.env, SSL_CERT_FILE: '/tmp/studio-cert.pem' })
+      app = spawn(['/run/harbor-cli', '--config', '/tmp/studio.yaml'], name, { ...process.env, SSL_CERT_FILE: '/tmp/studio-cert.pem', HARBOR_PANEL_CLIENTS: '192.168.50.101' })
       await until(async () => { try { const status = await api('status'); return status.ready && !status.initializing } catch { return false } }, 'studio gateway did not become ready')
     }
     await startApp('gateway')
+    const panelStatus = (client, path, ...args) => command('ip', 'netns', 'exec', client,
+      'curl', '--noproxy', '*', '-sS', '--max-time', '3', '-o', '/dev/null', '-w', '%{http_code}',
+      ...args, `http://192.168.50.1:6161/api/${path}`)
+    assert.equal(panelStatus('employee-a', 'access-ports'), '200')
+    assert.equal(panelStatus('employee-a', 'ai/status'), '200')
+    assert.equal(panelStatus('employee-a', 'status', '-H', 'Origin: http://panel.example'), '403')
+    assert.equal(panelStatus('employee-a', 'clash/connections', '-X', 'DELETE'), '405')
+    assert.equal(panelStatus('employee-a', 'clash/configs'), '404')
+    for (const path of ['access-ports', 'ai/session', 'ai/events', 'clash/traffic', 'clash/connections']) {
+      assert.equal(panelStatus('employee-b', path, '-H', 'X-Forwarded-For: 192.168.50.101'), '403')
+    }
+    for (const path of ['ai/messages', 'ai/approvals', 'service/stop']) {
+      assert.equal(panelStatus('employee-b', path, '-X', 'POST'), '403')
+    }
+    console.log('PASS panel management address, browser origin and Clash route restrictions')
+    const port = await api('access-ports', {
+      name: 'isolated HTTP', port: 20101, outbound: 'employee-b',
+      username: 'local-fixture', password: 'fixture-only',
+    })
+    assert.equal(port.has_auth, true)
+    const proxy = ['ip', 'netns', 'exec', 'employee-a', 'curl', '--noproxy', '', '-fsS', '--max-time', '4',
+      '--proxy', 'http://192.168.50.1:20101', 'http://1.1.1.2:8080/']
+    assert.notEqual(Bun.spawnSync(proxy, { stdout: 'pipe', stderr: 'pipe' }).exitCode, 0)
+    assert.equal(command(...proxy, '--proxy-user', 'local-fixture:fixture-only'), 'employee-b')
+    await api('access-ports', { id: port.id }, 'DELETE')
+    console.log('PASS authenticated mixed inbound uses its own binding and rejects missing credentials')
     for (const [index, target] of ['employee-a', 'employee-b'].entries()) {
       await api('rules', { field: 'source_ip_cidr', value: `192.168.50.${101 + index}/32`, target })
     }

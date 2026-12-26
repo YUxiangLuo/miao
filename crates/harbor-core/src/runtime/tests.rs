@@ -1,9 +1,6 @@
 use std::path::PathBuf;
 
-use super::{
-    panel_bind_addr, prepare_compatible_startup_cache, spawn_server, startup_is_settled,
-    RuntimeOptions,
-};
+use super::{prepare_compatible_startup_cache, spawn_server, startup_is_settled, RuntimeOptions};
 
 // 仅被 #[cfg(unix)] 测试使用（Windows 测试构建下 import 会报未使用）。
 #[cfg(unix)]
@@ -798,6 +795,7 @@ async fn foreground_refresh_supersedes_an_older_startup_fetch() {
 /// Hold a port the panel would bind. Windows needs SO_EXCLUSIVEADDRUSE so
 /// Tokio's SO_REUSEADDR cannot hijack it.
 fn occupy_panel_port() -> (std::net::TcpListener, u16) {
+    let panel_bind_addr = |port| crate::router::access::PanelAccess::default().bind(port);
     let probe = std::net::TcpListener::bind(panel_bind_addr(0)).expect("probe port");
     let port = probe.local_addr().expect("probe addr").port();
     drop(probe);
@@ -821,9 +819,7 @@ fn occupy_panel_port() -> (std::net::TcpListener, u16) {
             )
         };
         assert_ne!(rc, -1, "SO_EXCLUSIVEADDRUSE");
-        socket
-            .bind(panel_bind_addr(port).parse().expect("addr"))
-            .expect("exclusive bind");
+        socket.bind(panel_bind_addr(port)).expect("exclusive bind");
         let listener = socket
             .listen(1)
             .expect("listen")

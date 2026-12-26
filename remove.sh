@@ -5,13 +5,15 @@ set -euo pipefail
 BIN_PATH=/usr/local/bin/harbor
 CONFIG_DIR=/etc/harbor
 RUNTIME_DIR=/tmp/harbor-sing-box
+AI_DIR=/var/lib/harbor/ai
 UNIT_PATH=/etc/systemd/system/harbor.service
 
 log() { echo "==> $*"; }
 
 usage() {
   cat <<'EOF'
-用法: sudo bash remove.sh [-y|--yes]
+用法: sudo bash remove.sh [-y|--yes] [--purge-ai]
+  --purge-ai  同时删除默认 AI 引擎目录及历史会话。默认保留。
   删除服务、二进制、/etc/harbor、/tmp/harbor-sing-box，清理残留内核和 TUN。
   先备份配置；非交互执行必须传 -y，其他情况在终端确认。
   -h, --help  显示帮助，无需 root。
@@ -20,9 +22,11 @@ EOF
 
 # 交互确认;-y/--yes 跳过。管道等非交互场景必须显式加 -y,否则拒绝执行
 skip_confirm=no
+purge_ai=no
 for arg in "$@"; do
   case "$arg" in
     -y|--yes) skip_confirm=yes ;;
+    --purge-ai) purge_ai=yes ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数: $arg" >&2; usage >&2; exit 1 ;;
   esac
@@ -32,6 +36,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 if [[ "$skip_confirm" != "yes" ]]; then
+  if [[ "$purge_ai" == yes ]]; then echo "将同时删除 $AI_DIR 中的引擎与会话。"; fi
   echo "将删除 harbor 服务、二进制、配置($CONFIG_DIR)与运行时文件。"
   # 先静默探测控制终端是否可用(仅探测时屏蔽 stderr,避免吞掉下面的提示语)
   if : 2>/dev/null < /dev/tty; then
@@ -87,4 +92,10 @@ if [[ -d "$RUNTIME_DIR" ]]; then
   log "已删除运行时目录 $RUNTIME_DIR"
 fi
 
+if [[ "$purge_ai" == yes ]]; then
+  rm -rf -- "$AI_DIR"
+  log "已删除默认 AI 引擎和会话目录 $AI_DIR"
+elif [[ -d "$AI_DIR" ]]; then
+  log "已保留 AI 引擎与会话 $AI_DIR，如需一并删除请使用 --purge-ai"
+fi
 log "卸载完成"

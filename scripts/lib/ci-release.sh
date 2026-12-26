@@ -37,6 +37,18 @@ query_release_state() {
     --jq ".[] | select(.tag_name == \"$tag\") | (if .draft then \"draft\" else \"published\" end), .assets[].name"
 }
 
+verify_draft() {
+  local repo=$1 tag=$2 stage=$3 expected actual
+  shift 3
+  expected=$(cd "$stage" && sha256sum -- "$@" |
+    awk '{print "sha256:" $1 "\tuploaded\t" $2}' | LC_ALL=C sort)
+  actual=$(gh api --paginate "repos/$repo/releases?per_page=100" \
+    --jq ".[] | select(.tag_name == \"$tag\" and .draft) | .assets[] | [.digest, .state, .name] | @tsv" |
+    LC_ALL=C sort)
+  [[ -n "$expected" && "$expected" == "$actual" ]] ||
+    die "draft $tag has missing, unexpected, incomplete or mismatched assets"
+}
+
 write_output() {
   local key=$1 value=$2
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
@@ -82,8 +94,8 @@ cmd_preflight() {
   check_remote_tag "$tag" "$commit" >/dev/null
   release_state=$(query_release_state "$repo" "$tag")
   state=${release_state%%$'\n'*}
-  if [[ "$draft" == true && "$state" == published ]]; then
-    die "$tag is already published; draft mode cannot replace a public release"
+  if [[ "$state" == published ]]; then
+    die "$tag is already published; use a new version instead of replacing live assets"
   fi
 
   go_version=$(bun scripts/sing-box/source.mjs go_version)
@@ -117,26 +129,29 @@ cmd_publish() {
   bun scripts/lib/release-artifacts.mjs assemble "${ai_args[@]}" "$stage" "$commit" "$tag"
   bun scripts/lib/release-artifacts.mjs verify "${ai_args[@]}" "$stage" "$commit" "$tag"
 
+  local file_list
+  file_list=$(bun scripts/lib/release-artifacts.mjs assets "${asset_args[@]}")
   while IFS= read -r asset_name; do
     [[ -n "$asset_name" ]] || continue
     canonical_names+=("$asset_name")
     assets+=("$stage/$asset_name")
-  done < <(bun scripts/lib/release-artifacts.mjs assets "${asset_args[@]}")
-  (( ${#assets[@]} > 0 )) || die "no canonical release assets returned"
+  done <<< "$file_list"
+  local expected_files=6
+  if [[ "${REQUIRE_AI_COMPANIONS:-false}" == true ]]; then expected_files=16; fi
+  (( ${#assets[@]} == expected_files )) || die "expected $expected_files canonical release files"
 
-  if command -v sha256sum >/dev/null 2>&1; then
-    for asset_name in "${canonical_names[@]}"; do
-      if [[ "$asset_name" == *.sha256 ]]; then
-        (cd "$stage" && sha256sum -c "$asset_name")
-      fi
-    done
-  fi
+  command -v sha256sum >/dev/null 2>&1 || die 'sha256sum is required to verify uploaded files'
+  for asset_name in "${canonical_names[@]}"; do
+    if [[ "$asset_name" == *.sha256 ]]; then
+      (cd "$stage" && sha256sum -c "$asset_name")
+    fi
+  done
 
   tag_presence=$(check_remote_tag "$tag" "$commit")
   release_state=$(query_release_state "$repo" "$tag")
   state=${release_state%%$'\n'*}
-  if [[ "$draft" == true && "$state" == published ]]; then
-    die "$tag is already published; draft mode cannot replace a public release"
+  if [[ "$state" == published ]]; then
+    die "$tag is already published; use a new version instead of replacing live assets"
   fi
 
   if [[ "$tag_presence" == absent ]]; then
@@ -160,13 +175,12 @@ cmd_publish() {
         gh release delete-asset "$tag" "$existing" --repo "$repo" --yes
       fi
     done < <(printf '%s\n' "$release_state" | tail -n +2)
-    if [[ "$draft" == false && "$state" == draft ]]; then
-      gh release edit "$tag" --repo "$repo" --draft=false
-    fi
   else
-    local draft_args=()
-    if [[ "$draft" == true ]]; then draft_args=(--draft); fi
-    gh release create "$tag" --repo "$repo" --verify-tag --title "$tag" --generate-notes "${draft_args[@]}" "${assets[@]}"
+    gh release create "$tag" --repo "$repo" --verify-tag --title "$tag" --generate-notes --draft "${assets[@]}"
+  fi
+  verify_draft "$repo" "$tag" "$stage" "${canonical_names[@]}"
+  if [[ "$draft" == false ]]; then
+    gh release edit "$tag" --repo "$repo" --draft=false
   fi
 
   url=$(gh release view "$tag" --repo "$repo" --json url -q .url)

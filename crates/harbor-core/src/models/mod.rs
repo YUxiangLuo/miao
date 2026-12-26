@@ -11,23 +11,21 @@ pub use subscriptions::{
 };
 pub mod version;
 
+#[cfg(test)]
+pub use ai::{AiChatMessage, AiMessageRole, AiPendingApproval, AiToolCallStatus, AiToolCallView};
 pub use ai::{
     AiKeyStatus, AiPluginInstallStage, AiPluginState, AiPluginStatus, AiSessionState,
     AiStatusResponse, ResolveAiApprovalRequest, SaveAiKeyRequest, SaveAiKeyResponse,
     SendAiMessageRequest,
 };
-#[cfg(test)]
-pub use ai::{
-    AiChatMessage, AiMessageRole, AiPendingApproval, AiToolCallStatus, AiToolCallView,
-};
 pub use api::{
     AccessPortStatus, ApiResponse, AssignTerminalRequest, ConnectivityResult,
     DeleteAccessPortRequest, DeleteRuleRequest, DeleteTerminalRequest, MaxMultiplierRequest,
-    NodeSelectRequest, RouteModeRequest, RuleInfo, RuleRequest, RuntimePhase,
-    RuntimeWarning, RuntimeWarningSeverity, SaveAccessPortRequest, ScheduledRefreshRequest,
-    ScheduledRefreshStatus, SetNodeDisabledRequest, StatusData, SubBatchRequest, SubBatchResult,
-    SubNodeInfo, SubNodesInfo, SubRequest, SubStatus, SubscriptionState, TerminalAssignMode,
-    TerminalSummary, UpsertTerminalRequest, VergeImportItem, VergeImportResult,
+    NodeSelectRequest, RouteModeRequest, RuleInfo, RuleRequest, RuntimePhase, RuntimeWarning,
+    RuntimeWarningSeverity, SaveAccessPortRequest, ScheduledRefreshRequest, ScheduledRefreshStatus,
+    SetNodeDisabledRequest, StatusData, SubBatchRequest, SubBatchResult, SubNodeInfo, SubNodesInfo,
+    SubRequest, SubStatus, SubscriptionState, TerminalAssignMode, TerminalSummary,
+    UpsertTerminalRequest, VergeImportItem, VergeImportResult,
 };
 
 #[cfg(any(not(windows), test))]

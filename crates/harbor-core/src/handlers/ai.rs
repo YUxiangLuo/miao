@@ -22,7 +22,9 @@ use crate::responses::{status_error, success, success_no_data, HandlerResult};
 use crate::services::ai::secret;
 use crate::state::AppState;
 
-pub async fn get_ai_status(State(state): State<Arc<AppState>>) -> Json<ApiResponse<AiStatusResponse>> {
+pub async fn get_ai_status(
+    State(state): State<Arc<AppState>>,
+) -> Json<ApiResponse<AiStatusResponse>> {
     let key = secret::key_status(&state.runtime_paths.ai_secret).await;
     let plugin = state
         .ai
@@ -83,7 +85,9 @@ pub async fn delete_ai_key(State(state): State<Arc<AppState>>) -> HandlerResult 
     Ok(success_no_data("DeepSeek API Key 已清除"))
 }
 
-pub async fn install_ai_plugin(State(state): State<Arc<AppState>>) -> HandlerResult<AiPluginStatus> {
+pub async fn install_ai_plugin(
+    State(state): State<Arc<AppState>>,
+) -> HandlerResult<AiPluginStatus> {
     state.ai.supervisor.stop_companion().await;
     let status = state
         .ai
@@ -184,7 +188,10 @@ pub async fn stream_ai_events(State(state): State<Arc<AppState>>) -> Response {
         (Some(initial), rx),
         |(mut pending_initial, mut receiver)| async move {
             if let Some(first) = pending_initial.take() {
-                return Some((Ok::<Event, Infallible>(Event::default().data(first)), (None, receiver)));
+                return Some((
+                    Ok::<Event, Infallible>(Event::default().data(first)),
+                    (None, receiver),
+                ));
             }
             match receiver.recv().await {
                 Ok(payload) => Some((
@@ -207,8 +214,11 @@ pub async fn stream_ai_events(State(state): State<Arc<AppState>>) -> Response {
         },
     );
 
-    let sse = Sse::new(event_stream)
-        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("keep-alive"));
+    let sse = Sse::new(event_stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("keep-alive"),
+    );
     (
         [
             (header::CACHE_CONTROL, "no-cache"),
@@ -281,8 +291,12 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let mock = tokio::spawn(async move {
-            let router = axum::Router::new()
-                .route("/models", axum::routing::get(|| async { StatusCode::OK }));
+            let router = axum::Router::new().route(
+                "/models",
+                axum::routing::get(|| async {
+                    axum::Json(json!({"data":[{"id":"deepseek-flash"}]}))
+                }),
+            );
             axum::serve(listener, router).await.unwrap();
         });
         state
@@ -311,4 +325,3 @@ mod tests {
         assert!(!state.runtime_paths.ai_secret.exists());
     }
 }
-

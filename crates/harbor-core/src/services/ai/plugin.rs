@@ -480,12 +480,12 @@ impl AiPluginManager {
         }
     }
 
-    /// True if a valid `harbor-ai` binary exists on disk (either matching version
-    /// or a valid dev/offline binary passing `--version`).
+    /// Offline installations must also speak the current tool and session protocol.
     pub async fn ensure_executable_binary(&self, plugin_dir: &Path) -> Result<PathBuf, String> {
         let status = self.status(plugin_dir).await;
         match status.state {
-            AiPluginState::Installed | AiPluginState::Outdated => Ok(plugin_binary_path(plugin_dir)),
+            AiPluginState::Installed => Ok(plugin_binary_path(plugin_dir)),
+            AiPluginState::Outdated => Err(format!("请更新 AI 引擎至 v{VERSION} 后再使用")),
             AiPluginState::Installing => Err("AI 引擎正在下载安装中，请稍候".to_string()),
             AiPluginState::Error => Err(status
                 .error
@@ -566,7 +566,7 @@ impl AiPluginManager {
 
         let pid = std::process::id();
         let compressed_tmp = plugin_dir.join(format!(".{asset_name}.part.{pid}"));
-        let staged_tmp = plugin_dir.join(format!(".{}.staged.{pid}", plugin_binary_file_name()));
+        let staged_tmp = plugin_dir.join(format!(".staged.{pid}.{}", plugin_binary_file_name()));
 
         let install_res = self
             .download_decompress_and_activate(
@@ -609,10 +609,7 @@ impl AiPluginManager {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => {
-                return Err(AppError::context(
-                    "卸载 harbor-ai 插件二进制失败",
-                    err,
-                ));
+                return Err(AppError::context("卸载 harbor-ai 插件二进制失败", err));
             }
         }
         self.invalidate_probe_cache();
@@ -621,7 +618,11 @@ impl AiPluginManager {
     }
 
     fn record_failure(&self, code: &str, message: &str) {
-        warn!(code = code, error = message, "AI companion plugin installation failed");
+        warn!(
+            code = code,
+            error = message,
+            "AI companion plugin installation failed"
+        );
         let prev = self.progress_tx.borrow().clone();
         self.progress_tx.send_replace(InstallProgress {
             active: false,
@@ -736,7 +737,12 @@ impl AiPluginManager {
             .write(true)
             .open(compressed_tmp)
             .await
-            .map_err(|err| ("io_error".to_string(), format!("创建临时下载文件失败: {err}")))?;
+            .map_err(|err| {
+                (
+                    "io_error".to_string(),
+                    format!("创建临时下载文件失败: {err}"),
+                )
+            })?;
 
         let mut hasher = Sha256::new();
         let mut downloaded: u64 = 0;
@@ -764,9 +770,12 @@ impl AiPluginManager {
                 error: None,
             });
         }
-        file.shutdown()
-            .await
-            .map_err(|err| ("io_error".to_string(), format!("刷新临时下载文件失败: {err}")))?;
+        file.shutdown().await.map_err(|err| {
+            (
+                "io_error".to_string(),
+                format!("刷新临时下载文件失败: {err}"),
+            )
+        })?;
         drop(file);
 
         let actual_sha256 = hex::encode(hasher.finalize());
@@ -792,7 +801,12 @@ impl AiPluginManager {
             decompress_zstd_to_file(&compressed_owned, &staged_owned)
         })
         .await
-        .map_err(|err| ("decompress_failed".to_string(), format!("解压任务异常: {err}")))?
+        .map_err(|err| {
+            (
+                "decompress_failed".to_string(),
+                format!("解压任务异常: {err}"),
+            )
+        })?
         .map_err(|err| ("decompress_failed".to_string(), err.to_string()))?;
 
         crate::services::singbox::set_executable(staged_tmp)
@@ -811,6 +825,12 @@ impl AiPluginManager {
             .await
             .map_err(|err| ("verify_failed".to_string(), err))?;
 
+        if probed_ver != VERSION {
+            return Err((
+                "verify_failed".to_string(),
+                format!("AI 引擎版本不符，预期 v{VERSION}，实际 v{probed_ver}"),
+            ));
+        }
         tokio::fs::rename(staged_tmp, final_binary)
             .await
             .map_err(|err| ("io_error".to_string(), format!("激活插件二进制失败: {err}")))?;
@@ -883,6 +903,48 @@ mod tests {
             detect_plugin_asset_name_for("macos", "aarch64", |_| false),
             None
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn rejects_wrong_version_before_replacement_and_on_offline_launch() {
+        use axum::{routing::get, Router};
+        use ruzstd::encoding::{compress_to_vec, CompressionLevel};
+
+        let old = b"#!/bin/sh\necho 'harbor-ai v0.0.1'\n";
+        let archive = compress_to_vec(&old[..], CompressionLevel::Uncompressed);
+        let asset = detect_plugin_asset_name().unwrap();
+        let path = format!("/v{VERSION}/{asset}");
+        let checksum = format!("{}  {asset}\n", hex::encode(Sha256::digest(&archive)));
+        let app = Router::new()
+            .route(&path, get(move || async move { archive }))
+            .route(
+                &format!("{path}.sha256"),
+                get(move || async move { checksum }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let binary = plugin_binary_path(dir.path());
+        let original = format!("#!/bin/sh\necho 'harbor-ai v{VERSION}'\n");
+        std::fs::write(&binary, &original).unwrap();
+        crate::services::singbox::set_executable(&binary).unwrap();
+        let mgr = AiPluginManager::default();
+        mgr.set_test_overrides(Some(base), Some(MIN_FREE_DISK_BYTES * 2));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = mgr.install(&client, dir.path()).await.unwrap_err();
+        server.abort();
+        assert_eq!(error.0, "verify_failed");
+        assert_eq!(std::fs::read_to_string(&binary).unwrap(), original);
+        assert_eq!(
+            mgr.ensure_executable_binary(dir.path()).await.unwrap(),
+            binary
+        );
+        std::fs::write(&binary, old).unwrap();
+        mgr.invalidate_probe_cache();
+        assert_eq!(mgr.status(dir.path()).await.state, AiPluginState::Outdated);
+        assert!(mgr.ensure_executable_binary(dir.path()).await.is_err());
     }
 
     #[tokio::test]

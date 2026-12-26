@@ -24,6 +24,7 @@ if [[ "${1:-}" == --inside ]]; then
   mount -t tmpfs -o size=256m tmpfs /tmp
   mount -t sysfs sysfs /sys
   cd /tmp
+  unset HARBOR_PANEL_CLIENTS HARBOR_PANEL_ORIGIN
   unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
   ip link set lo up

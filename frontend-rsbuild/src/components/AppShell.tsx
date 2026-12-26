@@ -246,7 +246,7 @@ export function AppShell(props: { app: AppController }) {
               size="sm"
               icon={<SparklesIcon size={13} />}
               onClick={() => {
-                const summary = app().status().warnings.map((w) => w.message).join('；')
+                const summary = app().status().warnings.map((w) => w.code).join('；')
                 void app().ai.triggerPrompt(
                   `当前 Harbor 运行出现告警：${summary}。请帮我排查原因并修复。`,
                 )

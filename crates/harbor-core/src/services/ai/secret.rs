@@ -183,6 +183,25 @@ pub async fn verify_deepseek_key(
             status.as_u16()
         ));
     }
+    #[derive(serde::Deserialize)]
+    struct Catalog {
+        data: Vec<Model>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Model {
+        id: String,
+    }
+    let catalog = response
+        .json::<Catalog>()
+        .await
+        .map_err(|_| "无法读取 DeepSeek 模型列表，请检查服务响应".to_string())?;
+    if !catalog
+        .data
+        .iter()
+        .any(|model| model.id == "deepseek-flash")
+    {
+        return Err("密钥已被接受，但未找到 deepseek-flash，请检查模型权限".into());
+    }
     Ok(())
 }
 
@@ -240,8 +259,13 @@ mod tests {
                         .get(axum::http::header::AUTHORIZATION)
                         .and_then(|v| v.to_str().ok())
                     {
-                        Some("Bearer sk-valid-key-12345") => StatusCode::OK,
-                        _ => StatusCode::UNAUTHORIZED,
+                        Some("Bearer sk-valid-key-12345") => {
+                            (StatusCode::OK, r#"{"data":[{"id":"deepseek-flash"}]}"#)
+                        }
+                        Some("Bearer sk-missing-model") => {
+                            (StatusCode::OK, r#"{"data":[{"id":"another-model"}]}"#)
+                        }
+                        _ => (StatusCode::UNAUTHORIZED, ""),
                     }
                 }),
             );
@@ -253,6 +277,10 @@ mod tests {
         assert!(verify_deepseek_key(&client, "sk-valid-key-12345", &base)
             .await
             .is_ok());
+        assert!(verify_deepseek_key(&client, "sk-missing-model", &base)
+            .await
+            .unwrap_err()
+            .contains("deepseek-flash"));
         let err = verify_deepseek_key(&client, "sk-invalid-key-0000", &base)
             .await
             .unwrap_err();

@@ -68,6 +68,46 @@ resolve_panel_port() {
   printf '6161\n'
 }
 
+# Probe loopback directly. Never pass management traffic through a proxy.
+panel_status() {
+  local endpoint="http://127.0.0.1:$PANEL_PORT/api/status"
+  if command -v curl >/dev/null 2>&1; then
+    curl --noproxy '*' --fail --silent --max-time 2 "$endpoint"
+  else
+    wget --no-proxy --max-redirect=0 --timeout=2 --tries=1 -qO- "$endpoint"
+  fi
+}
+
+panel_ready() {
+  local previous=$1 body
+  body=$(panel_status) || return 1
+  if command -v jq >/dev/null 2>&1; then
+    jq -e --arg previous "$previous" '
+      .success == true and .data.initializing == false and
+      ($previous != "ready" or .data.ready == true)
+    ' <<< "$body" >/dev/null
+  else
+    [[ -n "$body" ]]
+  fi
+}
+
+wait_for_install() {
+  local deadline=$((SECONDS + 45))
+  if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+    echo "离线安装缺少 HTTP 客户端，只检查 systemd 服务状态" >&2
+    sleep 1
+    systemctl is-active --quiet harbor
+    return
+  fi
+  while (( SECONDS < deadline )); do
+    systemctl is-active --quiet harbor || return 1
+    if panel_ready "$1"; then return 0; fi
+    sleep 1
+  done
+  echo "等待 Harbor 面板或原有数据面恢复超时" >&2
+  return 1
+}
+
 download_release_binary() {
   local name=$1 directory=$2 destination=$3 metadata url digest expected actual tool
   for tool in jq sha256sum; do
@@ -208,6 +248,7 @@ if [[ -f "$UNIT_PATH" ]]; then
   cp -a "$UNIT_PATH" "$work_dir/old-harbor.service"
 fi
 
+previous_state=unknown
 service_was_active=no
 service_was_enabled=no
 if systemctl is-enabled --quiet harbor 2>/dev/null; then
@@ -215,6 +256,9 @@ if systemctl is-enabled --quiet harbor 2>/dev/null; then
 fi
 if systemctl is-active --quiet harbor 2>/dev/null; then
   service_was_active=yes
+  if command -v jq >/dev/null 2>&1 && panel_ready ready 2>/dev/null; then
+    previous_state=ready
+  fi
   log "停止当前 harbor 服务以执行原子升级"
   systemctl stop harbor
 fi
@@ -230,7 +274,15 @@ if self_upgrade_pending; then
 fi
 
 # 旧 systemd 实例停止后再检查端口；此时命中的才是其他实例/程序。
-if command -v ss >/dev/null 2>&1 && ss -tlnH "( sport = :$PANEL_PORT )" | grep -q .; then
+listeners=
+if command -v ss >/dev/null 2>&1 && ! listeners=$(ss -tlnH "( sport = :$PANEL_PORT )"); then
+  if [[ "$service_was_active" == yes ]]; then
+    systemctl start harbor || true
+  fi
+  echo "无法检查端口 $PANEL_PORT，安装已中止" >&2
+  exit 1
+fi
+if [[ -n "${listeners:-}" ]]; then
   if [[ "$service_was_active" == yes ]]; then
     systemctl start harbor || true
   fi
@@ -282,8 +334,7 @@ if ! systemctl daemon-reload \
   rollback_install
   exit 1
 fi
-sleep 1
-if ! systemctl is-active --quiet harbor; then
+if ! wait_for_install "$previous_state"; then
   rollback_install
   exit 1
 fi

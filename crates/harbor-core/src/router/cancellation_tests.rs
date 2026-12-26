@@ -549,9 +549,7 @@ async fn shutdown_as_body_finishes_still_rejects_the_write() {
         .header("Content-Type", "application/json")
         .body(Body::from_stream(futures::stream::once(async move {
             closing.lifecycle.shutdown();
-            Ok::<_, std::io::Error>(Bytes::from_static(
-                br#"{"enabled":true,"times":["04:00"]}"#,
-            ))
+            Ok::<_, std::io::Error>(Bytes::from_static(br#"{"enabled":true,"times":["04:00"]}"#))
         })))
         .unwrap();
     let response = super::build_router(state.clone())

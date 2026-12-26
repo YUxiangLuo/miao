@@ -8,14 +8,14 @@ SolidJS 2.0、TypeScript strict、Rsbuild，搭配 Rslint / Rstest（依赖版�
 
 ```bash
 bun install --frozen-lockfile
-bun run dev        # 监听 127.0.0.1，代理 /api（含 WebSocket）到 http://127.0.0.1:6161
+bun run dev        # 监听 127.0.0.1，默认关闭 /api 和 WebSocket 代理
 bun run lint
 bun run typecheck
 bun run test       # 调试可用 bun run test:watch
 bun run build
 ```
 
-- 切换代理后端用 `HARBOR_API=http://127.0.0.1:7000 bun run dev`。写操作使用隔离后端或 mock，遵守[生产实例限制](../docs/development.md#arch-生产实例)。
+- 显式启用 HTTP 和 WebSocket 代理用 `HARBOR_API=http://127.0.0.1:7000 bun run dev`。写操作使用隔离后端或 mock，遵守[生产实例限制](../docs/development.md#arch-生产实例)。
 - 根目录 `./dev.sh check frontend` 等价于安装依赖并执行上述全套检查与构建。
 - 集成测试统一使用 [testFixtures.ts](src/testFixtures.ts) 工厂（仅覆写差异字段），mock `/api/status|subs|nodes|rules|terminals|access-ports|version` 与 Clash 端点；[setupTests.ts](src/setupTests.ts) 提供 `matchMedia` 与内存 `localStorage`。
 - 浏览器检查用 `agent-browser`（截图 `agent-browser screenshot [--full] <path>`，`eval` 用 IIFE；修改表单输入须派发 `input`/`change` 以同步 Solid 信号）。

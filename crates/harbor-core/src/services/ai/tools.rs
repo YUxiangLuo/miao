@@ -19,8 +19,9 @@ use crate::models::{
 };
 use crate::services::{
     commands::{self, CommandReply, CommandResult},
+    config::subscription_source_id,
     singbox::{kernel_status, CLASH_API_BASE},
-    status::{legacy_warning, runtime_config_status, runtime_warnings},
+    status::{runtime_config_status, runtime_warnings},
 };
 use crate::state::AppState;
 use crate::validation::Validator;
@@ -35,6 +36,7 @@ pub const DESTRUCTIVE_TOOLS: &[&str] = &[
     "stop_service",
     "delete_subscription",
     "delete_node",
+    "save_access_port",
     "delete_access_port",
     "delete_rule",
     "delete_terminal",
@@ -56,11 +58,13 @@ pub enum ToolExecutionError {
     ApprovalRequired(String),
     InvalidArguments(String),
     ExecutionFailed(String),
+    Unavailable,
 }
 
 impl ToolExecutionError {
     pub fn message(&self) -> &str {
         match self {
+            Self::Unavailable => "服务正在关闭或升级，未执行写入",
             Self::UnknownTool(m)
             | Self::ApprovalRequired(m)
             | Self::InvalidArguments(m)
@@ -128,16 +132,11 @@ pub async fn execute_tool_call(
         ));
     }
 
-    if let Some(error) = spec.validator.iter_errors(arguments).next() {
-        let path = error.instance_path().to_string();
-        let location = if path.is_empty() {
-            String::new()
-        } else {
-            format!(" ({path})")
-        };
-        return Err(ToolExecutionError::InvalidArguments(format!(
-            "参数校验失败{location}: {error}"
-        )));
+    if !spec.validator.is_valid(arguments) {
+        // Validation errors can contain the rejected arguments verbatim.
+        return Err(ToolExecutionError::InvalidArguments(
+            "工具参数无效，请检查字段和类型".into(),
+        ));
     }
 
     if spec.requires_approval && !human_approved {
@@ -146,9 +145,27 @@ pub async fn execute_tool_call(
         )));
     }
 
-    let data = dispatch_tool(state, name, arguments)
-        .await
-        .map_err(ToolExecutionError::ExecutionFailed)?;
+    // A tool call runs after the chat POST has returned. Admit and drain each
+    // write independently even when the companion drops its response future.
+    let result = if spec.is_mutating {
+        let guard = state
+            .begin_mutation()
+            .ok_or(ToolExecutionError::Unavailable)?;
+        let state = state.clone();
+        let name = name.to_owned();
+        let args = arguments.clone();
+        tokio::spawn(async move { guard.scope(dispatch_tool(&state, &name, &args)).await })
+            .await
+            .map_err(|_| ToolExecutionError::ExecutionFailed("工具任务未完成".into()))?
+    } else {
+        dispatch_tool(state, name, arguments).await
+    };
+    // Business errors may embed provider URLs, credentials or entire configs.
+    let data = result.map_err(|_| {
+        ToolExecutionError::ExecutionFailed(
+            "操作未完成，请检查参数、刷新当前状态或在本地面板查看详情".into(),
+        )
+    })?;
 
     Ok(ToolExecutionOutcome {
         is_mutating: spec.is_mutating,
@@ -250,7 +267,7 @@ pub fn tools_catalog() -> JsonValue {
         {
             "name": "list_subscriptions",
             "label": "查看订阅列表",
-            "description": "列出所有远程订阅 URL、刷新状态、节点数和错误信息。订阅 URL 可能含敏感 token，回答中请适度脱敏。",
+            "description": "列出订阅的 subscription_id、顺序、刷新状态、节点数和失败分类。",
             "inputSchema": empty_schema(),
             "isMutating": false,
             "requiresApproval": false
@@ -258,17 +275,16 @@ pub fn tools_catalog() -> JsonValue {
         {
             "name": "add_subscriptions",
             "label": "添加远程订阅",
-            "description": "批量添加一个或多个 http/https 远程订阅链接，自动拉取并校验热应用配置。",
+            "description": "按 scan_clash_verge 返回的 subscription_id 批量添加本机已配置的订阅。其他订阅请在本地面板录入。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "urls": {
+                    "subscription_ids": {
                         "type": "array", "minItems": 1, "uniqueItems": true,
-                        "items": { "type": "string", "format": "uri" },
-                        "description": "http/https 订阅 URL 列表"
+                        "items": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
                     }
                 },
-                "required": ["urls"],
+                "required": ["subscription_ids"],
                 "additionalProperties": false
             },
             "isMutating": true,
@@ -277,11 +293,11 @@ pub fn tools_catalog() -> JsonValue {
         {
             "name": "delete_subscription",
             "label": "删除远程订阅",
-            "description": "按精确 URL 删除一条远程订阅（请先通过 list_subscriptions 查询精确 URL）。高危操作，系统会自动弹出确认卡。",
+            "description": "按 list_subscriptions 返回的 subscription_id 删除一条远程订阅。高危操作，系统会自动弹出确认卡。",
             "inputSchema": {
                 "type": "object",
-                "properties": { "url": { "type": "string", "format": "uri" } },
-                "required": ["url"],
+                "properties": { "subscription_id": { "type": "string", "minLength": 1 } },
+                "required": ["subscription_id"],
                 "additionalProperties": false
             },
             "isMutating": true,
@@ -306,7 +322,7 @@ pub fn tools_catalog() -> JsonValue {
         {
             "name": "list_subscription_nodes",
             "label": "查看订阅节点明细",
-            "description": "按订阅分组列出快照中的节点名称、协议、服务器及禁用状态。",
+            "description": "按 subscription_id 分组列出快照中的节点名称、协议及禁用状态。",
             "inputSchema": empty_schema(),
             "isMutating": false,
             "requiresApproval": false
@@ -314,15 +330,15 @@ pub fn tools_catalog() -> JsonValue {
         {
             "name": "set_subscription_node_disabled",
             "label": "启用或禁用订阅节点",
-            "description": "按订阅 URL 与节点名禁用或重新启用某个订阅节点。",
+            "description": "按 list_subscription_nodes 返回的 subscription_id 与节点名禁用或重新启用某个订阅节点。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "sub": { "type": "string", "format": "uri" },
+                    "subscription_id": { "type": "string", "minLength": 1 },
                     "name": { "type": "string" },
                     "disabled": { "type": "boolean" }
                 },
-                "required": ["sub", "name", "disabled"],
+                "required": ["subscription_id", "name", "disabled"],
                 "additionalProperties": false
             },
             "isMutating": true,
@@ -483,14 +499,14 @@ pub fn tools_catalog() -> JsonValue {
         {
             "name": "delete_rule",
             "label": "删除自定义规则",
-            "description": "按 list_rules 返回的精确 index 与 raw 删除一条自定义规则。高危操作，系统会自动弹出确认卡。",
+            "description": "按 list_rules 返回的精确 index 与 rule_id 删除一条自定义规则。高危操作，系统会自动弹出确认卡。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "index": { "type": "integer", "minimum": 0 },
-                    "raw": { "type": "string" }
+                    "rule_id": { "type": "string" }
                 },
-                "required": ["index", "raw"],
+                "required": ["index", "rule_id"],
                 "additionalProperties": false
             },
             "isMutating": true,
@@ -629,22 +645,20 @@ pub fn tools_catalog() -> JsonValue {
         {
             "name": "save_access_port",
             "label": "新建或修改独立代理端口",
-            "description": "新建或更新一个绑定固定出口节点的局域网专属代理端口（供指纹浏览器或单应用配置）。若省略 port，系统会自动从 20101 起分配下一个空闲端口；username 与 password 必须同时提供或同时留空。",
+            "description": "新建或更新一个绑定固定出口节点的局域网专属代理端口（供指纹浏览器或单应用配置）。若省略 port，系统会自动从 20101 起分配下一个空闲端口；编辑保留现有认证，新建默认无认证。需要配置账号密码时请引导用户在本地面板操作。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": ["string", "null"], "description": "更新已有端口时传其 id；新建时省略或传 null" },
                     "name": { "type": "string", "description": "店铺或应用入口名称，1-64 字符" },
                     "port": { "type": ["integer", "null"], "minimum": 1024, "maximum": 65535, "description": "可选监听端口；省略则自动分配空闲端口（20101 起）" },
-                    "outbound": { "type": "string", "description": "绑定的具体节点 tag、proxy 或 direct" },
-                    "username": { "type": ["string", "null"] },
-                    "password": { "type": ["string", "null"] }
+                    "outbound": { "type": "string", "description": "绑定的具体节点 tag、proxy 或 direct" }
                 },
                 "required": ["name", "outbound"],
                 "additionalProperties": false
             },
             "isMutating": true,
-            "requiresApproval": false
+            "requiresApproval": true
         },
         {
             "name": "delete_access_port",
@@ -753,6 +767,50 @@ fn flat_node_pool(proxies: &JsonValue) -> Vec<String> {
     names
 }
 
+/// AI output is persisted and sent to the provider. Never serialize an
+/// AccessPortStatus or subscription command reply wholesale.
+fn port_view(port: &crate::models::AccessPortStatus) -> JsonValue {
+    json!({"id": port.id, "name": port.name, "port": port.port, "outbound": port.outbound,
+           "has_auth": port.has_auth, "blocked": port.blocked})
+}
+
+fn rule_id(raw: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(raw.as_bytes()))
+}
+
+async fn subscription_url(state: &AppState, args: &JsonValue) -> Result<String, String> {
+    let id = args["subscription_id"].as_str().ok_or("需要订阅标识")?;
+    state
+        .config
+        .read()
+        .await
+        .subs
+        .iter()
+        .find(|url| subscription_source_id(url) == id)
+        .cloned()
+        .ok_or_else(|| "订阅已变更，请重新查询".into())
+}
+
+fn resolve_import_ids(
+    ids: &JsonValue,
+    items: Vec<crate::models::VergeImportItem>,
+) -> Result<Vec<String>, String> {
+    let mut sources: HashMap<_, _> = items
+        .into_iter()
+        .map(|item| (subscription_source_id(&item.url), item.url))
+        .collect();
+    ids.as_array()
+        .ok_or("需要订阅标识列表")?
+        .iter()
+        .map(|id| {
+            id.as_str()
+                .and_then(|key| sources.remove(key))
+                .ok_or_else(|| "订阅已变更，请重新扫描".to_owned())
+        })
+        .collect()
+}
+
 async fn dispatch_tool(
     state: &Arc<AppState>,
     name: &str,
@@ -773,46 +831,86 @@ async fn dispatch_tool(
         "start_service" => command_payload(commands::service::start_service(state.clone()).await),
         "stop_service" => command_payload(commands::service::stop_service(state.clone()).await),
         "list_subscriptions" => {
-            let subscriptions = response_data(commands::subs::get_subs(state.clone()).await)?;
+            let subscriptions: Vec<_> = commands::subs::get_subs(state.clone())
+                .await
+                .data
+                .ok_or("缺少订阅状态")?
+                .into_iter()
+                .enumerate()
+                .map(|(index, sub)| {
+                    json!({
+                        "subscription_id": subscription_source_id(&sub.url), "position": index + 1,
+                        "success": sub.success, "state": sub.state, "node_count": sub.node_count,
+                        "disabled_count": sub.disabled_count, "failure_kind": sub.failure_kind
+                    })
+                })
+                .collect();
             Ok(json!({ "subscriptions": subscriptions }))
         }
         "add_subscriptions" => {
-            let request: SubBatchRequest = serde_json::from_value(args.clone())
-                .map_err(|err| format!("Invalid params: {err}"))?;
-            if request.urls.is_empty() {
-                return Err("Invalid params: `urls` 不能为空".to_string());
-            }
-            command_payload(commands::subs::add_subs_batch(state.clone(), request).await)
+            let scan = commands::subs::get_verge_import(state.clone())
+                .await
+                .data
+                .ok_or("缺少扫描结果")?;
+            let urls = resolve_import_ids(&args["subscription_ids"], scan.items)?;
+            command_payload(
+                commands::subs::add_subs_batch(state.clone(), SubBatchRequest { urls }).await,
+            )
         }
         "delete_subscription" => {
-            let url = args
-                .get("url")
-                .and_then(JsonValue::as_str)
-                .ok_or_else(|| "Invalid params: missing `url`".to_string())?;
-            command_payload(
-                commands::subs::delete_sub(
-                    state.clone(),
-                    SubRequest {
-                        url: url.to_string(),
-                    },
-                )
-                .await,
-            )
+            let url = subscription_url(state, args).await?;
+            command_payload(commands::subs::delete_sub(state.clone(), SubRequest { url }).await)
         }
         "refresh_subscriptions" => {
             let response = commands::subs::refresh_subs(state.clone())
                 .await
                 .map_err(|error| error.to_string())?;
-            response_data(response)
+            let r = response.data.ok_or("缺少刷新结果")?;
+            Ok(
+                json!({"refreshed": r.refreshed, "fetch_succeeded": r.fetch_succeeded, "report": r.report,
+                      "runtime_updated": r.runtime_updated, "started": r.started, "reloaded": r.reloaded, "restarted": r.restarted}),
+            )
         }
-        "scan_clash_verge" => response_data(commands::subs::get_verge_import(state.clone()).await),
+        "scan_clash_verge" => {
+            let scan = commands::subs::get_verge_import(state.clone())
+                .await
+                .data
+                .ok_or("缺少扫描结果")?;
+            let items: Vec<_> = scan
+                .items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    json!({
+                        "subscription_id": subscription_source_id(&item.url), "position": i + 1,
+                        "already_added": item.already_added
+                    })
+                })
+                .collect();
+            Ok(json!({"found": scan.found, "items": items}))
+        }
         "list_subscription_nodes" => {
-            let groups = response_data(commands::subs::get_sub_nodes(state.clone()).await)?;
+            let groups: Vec<_> = commands::subs::get_sub_nodes(state.clone())
+                .await
+                .data
+                .ok_or("缺少订阅详情")?
+                .into_iter()
+                .map(|group| {
+                    let nodes: Vec<_> = group.nodes.iter().map(|node| json!({
+                        "name": node.name, "node_type": node.node_type, "disabled": node.disabled
+                    })).collect();
+                    json!({"subscription_id": subscription_source_id(&group.url), "nodes": nodes,
+                           "stale_disabled": group.stale_disabled})
+                })
+                .collect();
             Ok(json!({ "subscriptions": groups }))
         }
         "set_subscription_node_disabled" => {
-            let request: SetNodeDisabledRequest = serde_json::from_value(args.clone())
-                .map_err(|err| format!("Invalid params: {err}"))?;
+            let request = SetNodeDisabledRequest {
+                sub: subscription_url(state, args).await?,
+                name: args["name"].as_str().ok_or("需要节点名")?.to_owned(),
+                disabled: args["disabled"].as_bool().ok_or("需要禁用状态")?,
+            };
             command_payload(commands::subs::set_node_disabled(state.clone(), request).await)
         }
         "list_nodes" => tool_list_nodes(state).await,
@@ -831,7 +929,17 @@ async fn dispatch_tool(
             if request.nodes.is_empty() {
                 return Err("Invalid params: `nodes` 不能为空".to_string());
             }
-            command_payload(commands::nodes::import_nodes(state.clone(), request).await)
+            let reply = commands::nodes::import_nodes(state.clone(), request)
+                .await
+                .map_err(|err| err.to_string())?
+                .data
+                .ok_or("缺少导入结果")?;
+            let failed: Vec<_> = reply
+                .failed
+                .iter()
+                .map(|item| json!({"index": item.index}))
+                .collect();
+            Ok(json!({"data": {"added": reply.added, "failed": failed}}))
         }
         "delete_node" => {
             let tag = args
@@ -936,7 +1044,18 @@ async fn dispatch_tool(
             Ok(payload)
         }
         "list_rules" => {
-            let rules = response_data(commands::rules::get_rules(state.clone()).await)?;
+            let rules: Vec<_> = commands::rules::get_rules(state.clone())
+                .await
+                .data
+                .ok_or("缺少规则")?
+                .into_iter()
+                .map(|rule| {
+                    json!({
+                        "index": rule.index, "rule_id": rule_id(&rule.raw), "field": rule.field,
+                        "value": rule.value, "target": rule.target, "skipped": rule.skipped
+                    })
+                })
+                .collect();
             Ok(json!({ "rules": rules }))
         }
         "add_rule" => {
@@ -945,8 +1064,18 @@ async fn dispatch_tool(
             command_payload(commands::rules::add_rule(state.clone(), request).await)
         }
         "delete_rule" => {
-            let request: DeleteRuleRequest = serde_json::from_value(args.clone())
-                .map_err(|err| format!("Invalid params: {err}"))?;
+            let index = serde_json::from_value::<usize>(args["index"].clone())
+                .map_err(|_| "无效规则索引")?;
+            let raw = state
+                .config
+                .read()
+                .await
+                .custom_rules
+                .get(index)
+                .filter(|raw| args["rule_id"] == rule_id(raw))
+                .cloned()
+                .ok_or("规则已变更")?;
+            let request = DeleteRuleRequest { index, raw };
             command_payload(commands::rules::delete_rule(state.clone(), request).await)
         }
         "get_traffic" => tool_get_traffic(state).await,
@@ -967,12 +1096,10 @@ async fn dispatch_tool(
             .data
             .ok_or_else(|| "读取接口未返回预期数据".to_string())?;
             Ok(json!({
-                "url": url,
                 "success": response.success,
                 "latency_ms": response.latency_ms,
                 "http_status": response.http_status,
                 "error_kind": response.error_kind,
-                "error": response.error,
                 "note": "success 代表收到 HTTP 响应（含 4xx/5xx）"
             }))
         }
@@ -982,15 +1109,16 @@ async fn dispatch_tool(
         "set_scheduled_refresh" => {
             let request: ScheduledRefreshRequest = serde_json::from_value(args.clone())
                 .map_err(|err| format!("Invalid params: {err}"))?;
-            command_payload(
-                commands::settings::set_scheduled_refresh(state.clone(), request).await,
-            )
+            command_payload(commands::settings::set_scheduled_refresh(state.clone(), request).await)
         }
         "list_terminals" => tool_list_terminals(state).await,
         "upsert_terminal" => {
             let request: UpsertTerminalRequest = serde_json::from_value(args.clone())
                 .map_err(|err| format!("Invalid params: {err}"))?;
-            command_payload(commands::terminals::upsert_terminal(state.clone(), request).await)
+            commands::terminals::upsert_terminal(state.clone(), request)
+                .await
+                .map_err(|err| err.to_string())?;
+            Ok(json!({"updated":true}))
         }
         "assign_terminal" => {
             let request: AssignTerminalRequest = serde_json::from_value(args.clone())
@@ -1003,8 +1131,13 @@ async fn dispatch_tool(
             command_payload(commands::terminals::delete_terminal(state.clone(), request).await)
         }
         "list_access_ports" => {
-            let ports =
-                response_data(commands::access_ports::get_access_ports(state.clone()).await)?;
+            let ports: Vec<_> = commands::access_ports::get_access_ports(state.clone())
+                .await
+                .data
+                .ok_or("缺少端口列表")?
+                .iter()
+                .map(port_view)
+                .collect();
             Ok(json!({ "access_ports": ports }))
         }
         "save_access_port" => tool_save_access_port(state, args).await,
@@ -1025,7 +1158,10 @@ async fn tool_get_status(state: &Arc<AppState>) -> Result<JsonValue, String> {
     let kernel = kernel_status(state).await;
     let config = runtime_config_status(state).await;
     let warnings = runtime_warnings(state).await;
-    let warning = legacy_warning(&warnings);
+    let warnings: Vec<_> = warnings
+        .iter()
+        .map(|w| json!({"code": w.code, "severity": w.severity}))
+        .collect();
 
     let mut current_node = JsonValue::Null;
     let mut node_count = config.manual_node_count;
@@ -1062,7 +1198,6 @@ async fn tool_get_status(state: &Arc<AppState>) -> Result<JsonValue, String> {
         "current_node": current_node,
         "node_count": node_count,
         "uptime_secs": kernel.uptime_secs,
-        "warning": warning.map(JsonValue::from).unwrap_or(JsonValue::Null),
         "warnings": warnings,
     }))
 }
@@ -1338,19 +1473,15 @@ async fn tool_list_terminals(state: &Arc<AppState>) -> Result<JsonValue, String>
     let items: Vec<JsonValue> = summaries
         .into_iter()
         .map(|t| {
-            let (mode, target) = t
-                .ip
-                .parse::<Ipv4Addr>()
-                .ok()
-                .and_then(|ip| assignments.get(&ip).cloned())
-                .unwrap_or(("pool", None));
+            let (mode, target) =
+                t.ip.parse::<Ipv4Addr>()
+                    .ok()
+                    .and_then(|ip| assignments.get(&ip).cloned())
+                    .unwrap_or(("pool", None));
             json!({
                 "ip": t.ip,
                 "name": t.name,
                 "department": t.department,
-                "note": t.note,
-                "dhcp_hostname": t.dhcp_hostname,
-                "mac": t.mac,
                 "routing_mode": mode,
                 "routing_target": target,
             })
@@ -1390,15 +1521,6 @@ async fn tool_save_access_port(
         .and_then(JsonValue::as_str)
         .ok_or_else(|| "Invalid params: missing `outbound`".to_string())?
         .to_string();
-    let username = args
-        .get("username")
-        .and_then(JsonValue::as_str)
-        .map(str::to_string);
-    let password = args
-        .get("password")
-        .and_then(JsonValue::as_str)
-        .map(str::to_string);
-
     let explicit_port = match args.get("port") {
         None | Some(JsonValue::Null) => None,
         Some(v) => {
@@ -1428,20 +1550,22 @@ async fn tool_save_access_port(
         }
     };
 
-    command_payload(
-        commands::access_ports::save_access_port(
-            state.clone(),
-            SaveAccessPortRequest {
-                id,
-                name,
-                port,
-                outbound,
-                username,
-                password,
-            },
-        )
-        .await,
+    let saved = commands::access_ports::save_from_assistant(
+        state.clone(),
+        SaveAccessPortRequest {
+            id,
+            name,
+            port,
+            outbound,
+            username: None,
+            password: None,
+        },
     )
+    .await
+    .map_err(|err| err.to_string())?
+    .data
+    .ok_or("缺少端口状态")?;
+    Ok(json!({"data": port_view(&saved)}))
 }
 
 async fn tool_deploy_vps(state: &Arc<AppState>, args: &JsonValue) -> Result<JsonValue, String> {
@@ -1505,8 +1629,144 @@ mod tests {
     use crate::models::Config;
     use crate::test_support::isolated_stopped_state;
 
+    #[tokio::test]
+    async fn private_fields_stay_local_and_port_edits_preserve_credentials() {
+        let config = Config {
+            subs: vec!["https://fixture.invalid/path?token=sub-canary".into()],
+            access_ports: vec![crate::models::AccessPortConfig {
+                id: "entry".into(),
+                name: "A".into(),
+                port: 21001,
+                outbound: "proxy".into(),
+                username: Some("private-user".into()),
+                password: Some("private-password".into()),
+            }],
+            ..Default::default()
+        };
+        let (_root, state) = isolated_stopped_state(config);
+        let subs = execute_tool_call(&state, "list_subscriptions", &json!({}), false)
+            .await
+            .unwrap();
+        let item = &subs.data["subscriptions"][0];
+        assert_eq!(item["position"], 1);
+        let id = item["subscription_id"].as_str().unwrap();
+        assert_eq!(
+            subscription_url(&state, item).await.unwrap(),
+            state.config.read().await.subs[0]
+        );
+        assert!(!subs.data.to_string().contains("fixture.invalid"));
+        let nodes = execute_tool_call(&state, "list_subscription_nodes", &json!({}), false)
+            .await
+            .unwrap();
+        assert!(!nodes.data.to_string().contains("sub-canary"));
+        assert_eq!(nodes.data["subscriptions"][0]["subscription_id"], id);
+        let listed = execute_tool_call(&state, "list_access_ports", &json!({}), false)
+            .await
+            .unwrap();
+        let args = json!({"id":"entry","name":"renamed","outbound":"proxy"});
+        let saved = execute_tool_call(&state, "save_access_port", &args, true)
+            .await
+            .unwrap();
+        for info in [&listed.data["access_ports"][0], &saved.data["data"]] {
+            assert_eq!(info["has_auth"], true);
+            assert!(info.get("username").is_none() && info.get("password").is_none());
+            assert!(!info.to_string().contains("private-"));
+        }
+        let entry = state.config.read().await.access_ports[0].clone();
+        assert_eq!(entry.name, "renamed");
+        assert_eq!(entry.port, 21001);
+        assert_eq!(entry.username.as_deref(), Some("private-user"));
+        assert_eq!(entry.password.as_deref(), Some("private-password"));
+        let mut bad = args;
+        bad["password"] = json!("private-password");
+        let error = execute_tool_call(&state, "save_access_port", &bad, true)
+            .await
+            .unwrap_err();
+        assert!(!error.message().contains("private-password"));
+        assert!(matches!(error, ToolExecutionError::InvalidArguments(_)));
+    }
+
     #[test]
-    fn tool_catalog_schemas_compile_and_destructive_gate_matches_8_tools() {
+    fn local_import_requires_current_ids_and_never_accepts_urls() {
+        let url = "https://fixture.invalid/?token=local-only";
+        let item = || crate::models::VergeImportItem {
+            name: None,
+            url: url.into(),
+            already_added: false,
+        };
+        let id = subscription_source_id(url);
+        let schema = &specs().unwrap()["add_subscriptions"].validator;
+        assert!(!schema.is_valid(&json!({"urls": [url]})));
+        assert!(schema.is_valid(&json!({"subscription_ids": [id]})));
+        assert_eq!(
+            resolve_import_ids(&json!([id]), vec![item()]).unwrap(),
+            vec![url]
+        );
+        assert!(resolve_import_ids(&json!([id, "stale"]), vec![item()]).is_err());
+    }
+
+    #[tokio::test]
+    async fn accepted_tool_write_finishes_once_after_callback_disconnects() {
+        let (_root, state) = isolated_stopped_state(Config::default());
+        let revision = state.data_revision.load(Ordering::Relaxed);
+        let transaction = state.config_update.lock().await;
+        let args = json!({"enabled":true, "times":["04:32"]});
+        let mut callback = Box::pin(execute_tool_call(
+            &state,
+            "set_scheduled_refresh",
+            &args,
+            false,
+        ));
+        assert!(futures::poll!(&mut callback).is_pending());
+        drop(callback);
+        state.lifecycle.shutdown();
+        assert!(futures::poll!(Box::pin(state.lifecycle.wait_for_mutations())).is_pending());
+        drop(transaction);
+        tokio::time::timeout(Duration::from_secs(3), state.lifecycle.wait_for_mutations())
+            .await
+            .unwrap();
+        assert!(state.stable_config.read().await.scheduled_refresh.enabled);
+        assert!(state.config_path.exists());
+        assert_eq!(state.data_revision.load(Ordering::Relaxed), revision + 1);
+    }
+
+    #[tokio::test]
+    async fn ai_and_panel_writes_share_shutdown_and_upgrade_admission() {
+        use tower::ServiceExt;
+        for closing in [true, false] {
+            let (_root, state) = isolated_stopped_state(Config::default());
+            let _pause = if closing {
+                state.lifecycle.shutdown();
+                None
+            } else {
+                Some(state.quiesce_for_upgrade().await.unwrap())
+            };
+            let schedule = json!({"enabled":true, "times":["04:32"]});
+            let revision = state.data_revision.load(Ordering::Relaxed);
+            let reply = crate::router::build_router(state.clone())
+                .oneshot(crate::test_support::json_request(
+                    "POST",
+                    "/api/scheduled-refresh",
+                    schedule.clone(),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(reply.status(), 503);
+            let outcome =
+                execute_tool_call(&state, "set_scheduled_refresh", &schedule, false).await;
+            assert!(matches!(outcome, Err(ToolExecutionError::Unavailable)));
+            assert!(!state.config_path.exists());
+            assert_eq!(state.data_revision.load(Ordering::Relaxed), revision);
+            assert!(
+                execute_tool_call(&state, "get_scheduled_refresh", &json!({}), false)
+                    .await
+                    .is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn tool_catalog_schemas_compile_and_approval_gates_match() {
         let map = specs().expect("all tool JSON schemas must compile");
         assert!(map.len() >= 38);
         let mut destructive: Vec<&str> = map
@@ -1527,10 +1787,11 @@ mod tests {
 
         for tool_name in DESTRUCTIVE_TOOLS {
             let args = match *tool_name {
-                "delete_subscription" => json!({"url": "https://example.com/sub"}),
+                "delete_subscription" => json!({"subscription_id": "test-id"}),
                 "delete_node" => json!({"tag": "node-1"}),
+                "save_access_port" => json!({"name":"entry","outbound":"proxy"}),
                 "delete_access_port" => json!({"id": "ap-20101"}),
-                "delete_rule" => json!({"index": 0, "raw": "{}"}),
+                "delete_rule" => json!({"index": 0, "rule_id": "test"}),
                 "delete_terminal" => json!({"ip": "192.168.1.20"}),
                 "deploy_vps" => json!({"ip": "203.0.113.10", "password": "pw"}),
                 _ => json!({}),
@@ -1544,7 +1805,9 @@ mod tests {
             );
         }
 
-        state.proxy_traffic.publish(1024, 4096, 10_000, 80_000, true);
+        state
+            .proxy_traffic
+            .publish(1024, 4096, 10_000, 80_000, true);
         let traffic = execute_tool_call(&state, "get_traffic", &json!({}), false)
             .await
             .unwrap();

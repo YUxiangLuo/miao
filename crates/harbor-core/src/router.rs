@@ -1,3 +1,5 @@
+pub(crate) mod access;
+
 use std::{sync::Arc, time::Duration};
 
 use axum::{
@@ -6,7 +8,7 @@ use axum::{
     http::{request::Parts, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, delete, get, post},
+    routing::{delete, get, post},
     Router,
 };
 
@@ -65,7 +67,9 @@ pub fn build_router(app_state: Arc<AppState>) -> Router {
         )
         .route("/api/connectivity", post(test_connectivity))
         .route("/api/clash/traffic", get(proxy_clash_traffic))
-        .route("/api/clash/{*path}", any(proxy_clash_http))
+        .route("/api/clash/proxies", get(proxy_clash_http))
+        .route("/api/clash/proxies/{name}/delay", get(proxy_clash_http))
+        .route("/api/clash/connections", get(proxy_clash_http))
         .route("/api/version", get(get_version))
         .route("/api/subs", get(get_subs))
         .route("/api/subs", post(add_sub))

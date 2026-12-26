@@ -11,7 +11,6 @@ import {
   type ToolSlot,
 } from "@earendil-works/pi-durable";
 import { DESTRUCTIVE_L3_TOOLS, describeDestructiveApproval } from "./approval.ts";
-import { DEEPSEEK_REASONER_MODEL } from "./deepseek.ts";
 import type { HarborRemoteToolSpec } from "./tools.ts";
 
 export type AiToolCallStatus = "running" | "completed" | "failed" | "parked" | "rejected";
@@ -159,8 +158,7 @@ export function projectSessionView(
       (b): b is ToolCall => b.type === "toolCall",
     );
 
-    const thinkingEnabled =
-      assistantMsg.model === DEEPSEEK_REASONER_MODEL || thinkingBlocks.length > 0;
+    const thinkingEnabled = thinkingBlocks.length > 0;
     const bubble = ensureAssistantBubble(
       entryId,
       assistantMsg.timestamp || Date.now(),
@@ -278,8 +276,8 @@ export function projectSessionView(
     ingestAssistantMessage(partialId, partialMsg, true);
   } else if (live.run && !assistantRef.current && messages.length > 0) {
     // Run has just started and is awaiting the first token from DeepSeek.
-    const agentDoc = view.docs["pi.agent"] as { model?: { modelId?: string } } | undefined;
-    const isReasoner = agentDoc?.model?.modelId === DEEPSEEK_REASONER_MODEL;
+    const agentDoc = view.docs["pi.agent"] as { thinkingLevel?: string } | undefined;
+    const isReasoner = agentDoc?.thinkingLevel === "high";
     ensureAssistantBubble(`pending-${String(live.run.taskId)}`, Date.now(), isReasoner);
   }
 

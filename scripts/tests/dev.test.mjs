@@ -13,6 +13,8 @@ function run(args, overrides = {}, { withPublicIndex = false } = {}) {
   roots.push(root)
   mkdirSync(join(root, 'scripts/lib'), { recursive: true })
   mkdirSync(join(root, 'bin'))
+  mkdirSync(join(root, 'ai-agent'))
+  writeFileSync(join(root, 'ai-agent/package.json'), 'original package\n')
   if (withPublicIndex) {
     mkdirSync(join(root, 'public'), { recursive: true })
     writeFileSync(join(root, 'public/index.html'), '<html></html>\n')
@@ -34,8 +36,14 @@ case "$tool:$*" in
   'git:rev-parse refs/tags/'*) printf '%s\\n' "\${LOCAL_TAG_COMMIT:-$HEAD}" ;;
   'git:remote get-url --push --all origin') printf '%s\\n' "\${PUSH_URL:-git@github.com:example/miao.git}" ;;
   'git:ls-remote '*) printf '%s' "\${REMOTE_TAG:-}" ;;
+  'bun:ai-agent/build.ts --outfile '*)
+    [[ -z "$SKIP_AI_OUTPUT" ]] || exit 0
+    printf '#!/bin/bash\\necho "harbor-ai v1.2.3"\\n' > "$3"
+    chmod +x "$3"
+    echo fixture > "$3.zst"
+    echo checksum > "$3.zst.sha256" ;;
   'bun:scripts/lib/release-artifacts.mjs version') echo 1.2.3 ;;
-  'bun:scripts/lib/release-artifacts.mjs version '*) echo 'updated manifest' > Cargo.toml ;;
+  'bun:scripts/lib/release-artifacts.mjs version '*) echo 'updated manifest' > Cargo.toml; echo 'updated package' > ai-agent/package.json ;;
   'cargo:check '*--offline*) echo 'updated lock' > Cargo.lock; exit "\${CARGO_STATUS:-0}" ;;
   'rustup:target list --installed') printf '%s\\n' x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu ;;
 esac
@@ -53,6 +61,7 @@ esac
     stdout: result.stdout.toString(),
     error: result.stderr.toString(),
     manifest: readFileSync(join(root, 'Cargo.toml'), 'utf8'),
+    aiPackage: readFileSync(join(root, 'ai-agent/package.json'), 'utf8'),
     lock: readFileSync(join(root, 'Cargo.lock'), 'utf8'),
     root,
   }
@@ -66,6 +75,7 @@ shellTest('build rejects ambiguous or host-mismatched targets and Linux checks s
   expect(result.status).toBe(0)
   expect(result.calls.every(call => call.startsWith('cargo '))).toBe(true)
   expect(result.calls.filter(call => call.includes('--no-default-features'))).toHaveLength(2)
+  expect(run(['check', 'ai'], { SKIP_AI_OUTPUT: '1' }).status).toBe(1)
   const all = run(['check', 'all'])
   expect(all.status).toBe(0)
   expect(all.calls.some(call => call.startsWith('cargo ') && call.includes('--workspace'))).toBe(false)
@@ -107,15 +117,17 @@ shellTest('kernel-only builds accept the default host target', () => {
   expect(run(['kernel', 'arm64', '--kernel-only']).calls).toContain('kernel arm64 --kernel-only')
 })
 
-shellTest('version updates restore both original files when Cargo fails', () => {
+shellTest('version updates restore all three original files when Cargo fails', () => {
   const failed = run(['version', 'v1.2.4'], { CARGO_STATUS: '1' })
   expect(failed.status).toBe(1)
   expect(failed.manifest).toBe('original manifest\n')
   expect(failed.lock).toBe('original lock\n')
+  expect(failed.aiPackage).toBe('original package\n')
   const success = run(['version', 'v1.2.4'])
   expect(success.status).toBe(0)
   expect(success.manifest).toBe('updated manifest\n')
   expect(success.lock).toBe('updated lock\n')
+  expect(success.aiPackage).toBe('updated package\n')
 })
 
 shellTest('release without --push checks tree readiness without remote writes or local cross-builds', () => {

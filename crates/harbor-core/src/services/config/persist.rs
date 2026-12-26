@@ -1007,9 +1007,7 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let config_path = temp_dir.path().join("config.yaml");
         let volatile_path = temp_dir.path().join("volatile.yaml");
-        tokio::fs::write(&config_path, b"subs: []\n")
-            .await
-            .unwrap();
+        tokio::fs::write(&config_path, b"subs: []\n").await.unwrap();
         tokio::fs::write(&volatile_path, b"node_select: manual\n")
             .await
             .unwrap();
@@ -1030,10 +1028,7 @@ mod tests {
         assert!(err.contains("Failed to save layered config"));
         assert!(err.contains("Rollback failures: stable config"));
         assert!(err.contains("injected rollback failure"));
-        assert_ne!(
-            tokio::fs::read(&config_path).await.unwrap(),
-            b"subs: []\n"
-        );
+        assert_ne!(tokio::fs::read(&config_path).await.unwrap(), b"subs: []\n");
     }
 
     #[cfg(unix)]

@@ -179,7 +179,7 @@ fn select_ai_paths(
         return (
             runtime_dir.join("ai"),
             runtime_dir.join("ai-secret.json"),
-            runtime_dir.join("ai.sqlite"),
+            runtime_dir.join("ai-v2.sqlite"),
         );
     }
     let ai_plugin_dir = if env.windows {
@@ -191,18 +191,18 @@ fn select_ai_paths(
         ProfileKind::Named => (
             ai_plugin_dir,
             persistent_dir.join("ai-secret.json"),
-            persistent_dir.join("ai.sqlite"),
+            persistent_dir.join("ai-v2.sqlite"),
         ),
         ProfileKind::Default => {
             if env.windows {
                 (
                     ai_plugin_dir,
                     env.data_dir.join("ai-secret.json"),
-                    env.data_dir.join("ai.sqlite"),
+                    env.data_dir.join("ai-v2.sqlite"),
                 )
             } else {
                 let secret = config_path.with_file_name("ai-secret.json");
-                let db = ai_plugin_dir.join("ai.sqlite");
+                let db = ai_plugin_dir.join("ai-v2.sqlite");
                 (ai_plugin_dir, secret, db)
             }
         }

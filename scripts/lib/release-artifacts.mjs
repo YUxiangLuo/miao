@@ -1,3 +1,4 @@
+import { zstdDecompressSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -84,26 +85,47 @@ export function validateResources(root, target) {
   return validateRules(directory)
 }
 
-function validateElfBinary(path, target) {
-  const bytes = readFileSync(path)
+function validateElfBinary(path, target, bytes = readFileSync(path)) {
   ensure(bytes.length >= 64 && bytes.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))
     && bytes[4] === 2 && bytes[5] === 1 && bytes.readUInt16LE(18) === linuxTargets[target][1], `Expected ${target} ELF binary: ${path}`)
   return bytes
 }
 
-function validateWindowsInstaller(path) {
-  const bytes = readFileSync(path)
+function validateWindowsInstaller(path, bytes = readFileSync(path), machines = windowsPeMachines) {
   ensure(bytes.length >= 64 && bytes[0] === 0x4d && bytes[1] === 0x5a, `Expected Windows PE installer: ${path}`)
   const peOffset = bytes.readUInt32LE(0x3c)
   ensure(peOffset + 6 <= bytes.length
     && bytes.subarray(peOffset, peOffset + 4).equals(Buffer.from([0x50, 0x45, 0x00, 0x00]))
-    && windowsPeMachines.has(bytes.readUInt16LE(peOffset + 4)), `Expected Windows PE installer: ${path}`)
+    && machines.has(bytes.readUInt16LE(peOffset + 4)), `Expected Windows PE installer: ${path}`)
   return bytes
 }
 
-function validateZstdArchive(path) {
+function validateZstdArchive(path, name) {
   const bytes = readFileSync(path)
   ensure(bytes.length >= 16 && bytes.subarray(0, 4).equals(zstdMagic), `Expected Zstd archive: ${path}`)
+  ensure(bytes.length <= 160 * 1024 * 1024, 'Companion archive exceeds installer limit')
+  const binary = zstdDecompressSync(bytes, { maxOutputLength: 256 * 1024 * 1024 })
+  if (name.includes('windows')) {
+    validateWindowsInstaller(path, binary, new Set([0x8664]))
+  } else {
+    const [, , , arch, variant] = name.replace(/\.zst$/, '').split('-')
+    validateElfBinary(path, arch, binary)
+    // Check the ELF interpreter (PT_INTERP), not strings in the bundled JS.
+    const offset = Number(binary.readBigUInt64LE(32))
+    const size = binary.readUInt16LE(54)
+    const count = binary.readUInt16LE(56)
+    ensure(size >= 56 && offset + size * count <= binary.length, 'Invalid ELF program headers')
+    let loader = ''
+    for (let i = 0; i < count; i++) {
+      const pos = offset + size * i
+      if (binary.readUInt32LE(pos) !== 3) continue
+      const start = Number(binary.readBigUInt64LE(pos + 8))
+      const len = Number(binary.readBigUInt64LE(pos + 32))
+      ensure(len > 1 && len < 512 && start + len <= binary.length, 'Invalid ELF interpreter')
+      loader = binary.toString('ascii', start, start + len - 1)
+    }
+    ensure(loader.includes(variant === 'musl' ? '/ld-musl-' : '/ld-linux-'), 'Unexpected companion runtime for ' + name)
+  }
   return bytes
 }
 
@@ -112,7 +134,7 @@ function validateStagedAsset(directory, name, entry) {
   const bytes = name === WINDOWS_INSTALLER_ASSET
     ? validateWindowsInstaller(assetPath)
     : AI_COMPANION_ASSETS.includes(name)
-      ? validateZstdArchive(assetPath)
+      ? validateZstdArchive(assetPath, name)
       : validateElfBinary(assetPath, name.replace('harbor-linux-', ''))
   ensure(bytes.length === entry?.bytes && sha256(bytes) === entry?.sha256, `Staged asset changed: ${name}`)
   ensure(readFileSync(join(directory, `${name}.sha256`), 'utf8') === checksumLine(name, entry.sha256), `Staged checksum changed: ${name}.sha256`)
@@ -120,7 +142,7 @@ function validateStagedAsset(directory, name, entry) {
 
 export function stageAiCompanion(directory, name, sourcePath) {
   ensure(AI_COMPANION_ASSETS.includes(name), `Unsupported AI companion asset: ${name}`)
-  const bytes = validateZstdArchive(sourcePath)
+  const bytes = validateZstdArchive(sourcePath, name)
   mkdirSync(directory, { recursive: true })
   const destPath = join(directory, name)
   if (resolve(sourcePath) !== resolve(destPath)) {
@@ -204,7 +226,7 @@ export function assembleRelease(directory, commit, tag, options = {}) {
     )
     companionFiles = {}
     for (const name of AI_COMPANION_ASSETS) {
-      const bytes = validateZstdArchive(join(directory, name))
+      const bytes = validateZstdArchive(join(directory, name), name)
       const digest = sha256(bytes)
       companionFiles[name] = { bytes: bytes.length, sha256: digest }
       ensure(

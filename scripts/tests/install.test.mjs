@@ -12,6 +12,23 @@ const binary = 'downloaded fixture binary'
 const digest = `sha256:${createHash('sha256').update(binary).digest('hex')}`
 const shellTest = test.skipIf(process.platform === 'win32')
 
+shellTest('installer readiness requires the data plane only when it was already ready', () => {
+  for (const [prior, initializing, ready, expected] of [
+    ['unknown', false, false, 0], ['ready', false, false, 1],
+    ['ready', false, true, 0], ['unknown', true, true, 1],
+  ]) {
+    const result = Bun.spawnSync(['bash', '-c', `
+      source "$INSTALL_SCRIPT"
+      panel_status() { echo "$STATUS"; }
+      panel_ready "$PRIOR"
+    `], { env: { ...process.env, PRIOR: prior,
+      INSTALL_SCRIPT: fileURLToPath(new URL('../../install.sh', import.meta.url)),
+      STATUS: JSON.stringify({ success: true, data: { initializing, ready } }),
+    } })
+    expect(result.exitCode).toBe(expected)
+  }
+})
+
 function download(assets) {
   const root = mkdtempSync(join(tmpdir(), 'harbor-install-test-'))
   roots.push(root)
@@ -111,7 +128,10 @@ shellTest('removal clears interrupted upgrade state so a fresh installation is n
     '/tmp/harbor-sing-box': join(root, 'runtime'),
     '/etc/systemd/system/harbor.service': join(root, 'harbor.service'),
   }
-  let script = readFileSync(new URL('../../remove.sh', import.meta.url), 'utf8')
+  const aiDir = join(root, 'assistant')
+  mkdirSync(aiDir)
+  writeFileSync(join(aiDir, 'ai.sqlite'), 'legacy fixture')
+  let script = readFileSync(new URL('../../remove.sh', import.meta.url), 'utf8').replaceAll('/var/lib/harbor/ai', aiDir)
   for (const [from, to] of Object.entries(paths)) script = script.replaceAll(from, to)
   const scriptPath = join(root, 'remove.sh')
   writeFileSync(scriptPath, script)
@@ -128,6 +148,13 @@ shellTest('removal clears interrupted upgrade state so a fresh installation is n
   })
   expect(result.exitCode).toBe(0)
   for (const path of [...binaries, ...Object.values(paths)]) expect(existsSync(path)).toBe(false)
+  expect(existsSync(join(aiDir, 'ai.sqlite'))).toBe(true)
+  const purged = Bun.spawnSync(['bash', scriptPath, '-y', '--purge-ai'], {
+    env: { ...process.env, PATH: `${commands}:/usr/bin:/bin` },
+    stdout: 'pipe', stderr: 'pipe',
+  })
+  expect(purged.exitCode).toBe(0)
+  expect(existsSync(aiDir)).toBe(false)
   expect(readFileSync(join(root, 'keep'), 'utf8')).toBe('fixture')
   const pending = Bun.spawnSync(['bash', '-c', `
 source "$INSTALL_SCRIPT"

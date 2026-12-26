@@ -220,13 +220,13 @@ describe("HarborAiEngine durable turns, DeepSeek reasoning_content & L3 Park/Res
       const step = llmCallIndex++;
 
       if (step === 0) {
-        // Turn 1 (deepseek-reasoner): emits reasoning_content + tool_call to test_delay
+        // Turn 1 (deepseek-flash): emits reasoning_content + tool_call to test_delay
         return buildSseStream([
           {
             id: "chatcmpl-1",
             object: "chat.completion.chunk",
             created: 1700000000,
-            model: "deepseek-reasoner",
+            model: "deepseek-flash",
             choices: [
               {
                 index: 0,
@@ -243,7 +243,7 @@ describe("HarborAiEngine durable turns, DeepSeek reasoning_content & L3 Park/Res
             id: "chatcmpl-1",
             object: "chat.completion.chunk",
             created: 1700000000,
-            model: "deepseek-reasoner",
+            model: "deepseek-flash",
             choices: [
               {
                 index: 0,
@@ -266,13 +266,13 @@ describe("HarborAiEngine durable turns, DeepSeek reasoning_content & L3 Park/Res
       }
 
       if (step === 1) {
-        // Turn 1 round 2 (deepseek-reasoner): calls L2 switch_node automatically
+        // Turn 1 round 2 (deepseek-flash): calls L2 switch_node automatically
         return buildSseStream([
           {
             id: "chatcmpl-2",
             object: "chat.completion.chunk",
             created: 1700000001,
-            model: "deepseek-reasoner",
+            model: "deepseek-flash",
             choices: [
               {
                 index: 0,
@@ -306,7 +306,7 @@ describe("HarborAiEngine durable turns, DeepSeek reasoning_content & L3 Park/Res
             id: "chatcmpl-3",
             object: "chat.completion.chunk",
             created: 1700000002,
-            model: "deepseek-reasoner",
+            model: "deepseek-flash",
             choices: [
               {
                 index: 0,
@@ -330,7 +330,7 @@ describe("HarborAiEngine durable turns, DeepSeek reasoning_content & L3 Park/Res
             id: "chatcmpl-4",
             object: "chat.completion.chunk",
             created: 1700000003,
-            model: "deepseek-chat",
+            model: "deepseek-flash",
             choices: [
               {
                 index: 0,
@@ -359,7 +359,7 @@ describe("HarborAiEngine durable turns, DeepSeek reasoning_content & L3 Park/Res
           id: "chatcmpl-5",
           object: "chat.completion.chunk",
           created: 1700000004,
-          model: "deepseek-chat",
+          model: "deepseek-flash",
           choices: [
             {
               index: 0,
@@ -388,6 +388,13 @@ describe("HarborAiEngine durable turns, DeepSeek reasoning_content & L3 Park/Res
         deepseekFetchImpl: deepseekFetch,
       });
       activeEngine = engine1;
+
+      for (const prompt of ["请导入 ss://secret@example.invalid:8080", "host.test:1234:john:secret",
+        "https://fixture.invalid/sub/private", "密码：private", "sk-fixture-secret"]) {
+        await expect(engine1.sendMessage(prompt, false)).rejects.toThrow("消息未发送");
+      }
+      expect(capturedProviderBodies).toHaveLength(0);
+      expect(engine1.getSession().messages).toHaveLength(0);
 
       // 1. Run thinking-enabled diagnostic + node switch turn
       await engine1.sendMessage("帮我测速并切到最快节点", true);
@@ -466,6 +473,12 @@ describe("HarborAiEngine durable turns, DeepSeek reasoning_content & L3 Park/Res
       expect(stopCall).toBeDefined();
       expect(stopCall?.approvedHeader).toBe(true);
 
+      expect(capturedProviderBodies).toHaveLength(5);
+      for (const [index, body] of capturedProviderBodies.entries()) {
+        expect(body.model).toBe("deepseek-flash");
+        expect(body.thinking).toEqual({ type: index < 3 ? "enabled" : "disabled" });
+        expect(body).not.toHaveProperty("reasoning_effort");
+      }
       const finalSession = engine2.getSession();
       expect(finalSession.pending_approval).toBeUndefined();
       expect(finalSession.messages).toHaveLength(4);

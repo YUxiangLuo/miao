@@ -50,7 +50,7 @@ impl AppState {
         })
     }
 
-    /// Reuse the enclosing HTTP/MCP write request's task-local lease when it
+    /// Reuse the enclosing HTTP/AI write request's task-local lease when it
     /// belongs to this `AppState` so draining awaits all *other* mutations
     /// without deadlocking on itself; standalone callers acquire a fresh lease.
     #[cfg_attr(windows, allow(dead_code))]

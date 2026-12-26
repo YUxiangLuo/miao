@@ -11,7 +11,7 @@ REST API 与内置 AI 内环工具桥共用同一业务状态层。内核生命�
 | `subscription_refresh` | [subscriptions](../crates/harbor-core/src/state/subscriptions.rs) 管理的拉取活动、结果与等待计时 |
 | `sub_refresh_success_generation` / 节点快照 | 已接受响应并完成提交的代次与本地节点材料 |
 
-`/api/status` 与内置 AI `get_status` 共用同一投影；`initializing` 仅表示首次启动资源初始化。
+`/api/status` 与内置 AI `get_status` 使用同一状态源。AI 仅返回诊断所需的字段，告警只返回代码和级别。`initializing` 仅表示首次启动资源初始化。
 
 ## 锁序、内核生命周期与关机
 
@@ -26,7 +26,9 @@ REST API 与内置 AI 内环工具桥共用同一业务状态层。内核生命�
 
 ## 业务入口与配置事务
 
-REST handler 只做参数解析并调用 `services/commands/`（经 `responses.rs` 映射），内置 AI 内部回环工具层直接复用同一命令层。
+REST handler 只做参数解析并调用 `services/commands/`（经 `responses.rs` 映射），内置 AI 内部回环工具层直接复用同一命令层。工具调用发生在初始对话请求返回之后，每次写操作都要独立登记，在后台任务内持有写入许可，关机或升级暂停写入时返回 503。升级任务排空时排除自身。助手编辑已有端口时在同一配置事务中读取并保留原认证，已失效的端口标识会被拒绝。
+
+回收、唤醒和清空会话共用进程锁。空闲回收会核对进程代次、活动对话和在途调用，等待旧进程退出并清除令牌后再允许唤醒。会话文件的版本与清空范围见 [Profile 说明](profiles.md#ai-会话与升级)。
 
 **断连不取消写事务**：所有非安全 HTTP 方法在中间件完整收完请求体（默认上限 2 MiB、限时 30 秒，超时 408，关机取消返 503）后登记 mutation guard 并在独立任务中执行，避免热重载切网导致连接断开时半途取消事务。只读请求、SSE 与 WebSocket 仍随断连取消。
 

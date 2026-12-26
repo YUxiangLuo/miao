@@ -38,7 +38,7 @@ export function AiSettingsControl(props: AiSettingsControlProps): JSX.Element {
         }
       case 'outdated':
         return {
-          label: `可更新 (${plugin().installed_version || '旧版'} → v${plugin().expected_version.replace(/^v/, '')})`,
+          label: `需要更新 (${plugin().installed_version || '旧版'} → v${plugin().expected_version.replace(/^v/, '')})`,
           dot: 'amber',
         }
       case 'installing':
@@ -150,7 +150,7 @@ export function AiSettingsControl(props: AiSettingsControlProps): JSX.Element {
           </div>
 
           <p class="ai-settings-card-sub">
-            凭据以 0600 权限独立保存在私有 ai-secret.json，绝不写入 config.yaml；内置 api.deepseek.com 直连引导规则防止代理断网死锁。
+            密钥单独保存在本机 ai-secret.json，Unix 权限为 0600。对话及工具结果会发给 DeepSeek，请勿在对话中填写凭据。
           </p>
 
           <Show when={!keyInfo().configured || editingKey()}>

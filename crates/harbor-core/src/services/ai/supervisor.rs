@@ -58,7 +58,7 @@ fn generate_loopback_token() -> AppResult<String> {
 }
 
 pub fn session_cache_path(db_path: &Path) -> PathBuf {
-    db_path.with_file_name("ai-session.json")
+    db_path.with_file_name("ai-session-v2.json")
 }
 
 #[derive(Clone)]
@@ -101,6 +101,7 @@ struct HandshakeInit<'a> {
 struct HandshakeReady {
     ready: bool,
     port: u16,
+    version: String,
 }
 
 #[derive(Deserialize)]
@@ -189,7 +190,8 @@ impl AiSupervisor {
     }
 
     pub fn touch(&self) {
-        self.last_activity_ms.store(now_epoch_ms(), Ordering::Relaxed);
+        self.last_activity_ms
+            .store(now_epoch_ms(), Ordering::Relaxed);
     }
 
     pub fn is_process_running(&self) -> bool {
@@ -277,11 +279,11 @@ impl AiSupervisor {
     }
 
     async fn ensure_running(&self, state: &Arc<AppState>) -> Result<CompanionEndpoint, String> {
+        let mut lock = self.process.lock().await;
         if state.lifecycle.is_shutting_down() {
             return Err("服务正在关闭".to_string());
         }
 
-        let mut lock = self.process.lock().await;
         if let Some(proc) = &mut *lock {
             match proc.child.try_wait() {
                 Ok(None) => {
@@ -315,8 +317,6 @@ impl AiSupervisor {
 
         let harbor_url = self.ensure_loopback_bridge(state).await?;
         let token = generate_loopback_token().map_err(|err| err.to_string())?;
-        *self.current_token.write().unwrap() = Some(token.clone());
-
         let mut cmd = tokio::process::Command::new(&binary_path);
         cmd.kill_on_drop(true)
             .stdin(Stdio::piped())
@@ -360,9 +360,8 @@ impl AiSupervisor {
 
         let stderr_task = tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                debug!(target: "harbor_ai", "{line}");
-            }
+            // Provider failures can echo user input. Drain pipes without logging text.
+            while let Ok(Some(_)) = lines.next_line().await {}
         });
 
         let api_base_url = self.deepseek_base_url();
@@ -379,6 +378,7 @@ impl AiSupervisor {
             serde_json::to_vec(&init_frame).map_err(|err| format!("编码启动握手失败: {err}"))?;
         init_bytes.push(b'\n');
 
+        *self.current_token.write().unwrap() = Some(token.clone());
         let handshake_result: Result<HandshakeReady, String> = async {
             stdin
                 .write_all(&init_bytes)
@@ -398,16 +398,15 @@ impl AiSupervisor {
                 .ok_or_else(|| "harbor-ai 在完成启动握手前提前退出".to_string())?;
 
             let ready: HandshakeReady = serde_json::from_str(&line)
-                .map_err(|err| format!("解析 harbor-ai 就绪回执失败 ({line}): {err}"))?;
+                .map_err(|err| format!("解析 harbor-ai 就绪回执失败: {err}"))?;
+            if ready.version != crate::VERSION {
+                return Err("伴生引擎版本与 Harbor 不匹配".into());
+            }
             if !ready.ready || ready.port == 0 {
                 return Err("harbor-ai 返回了无效的监听端口".to_string());
             }
             // Keep draining stdout in background so child stdout never blocks.
-            tokio::spawn(async move {
-                while let Ok(Some(extra)) = reader.next_line().await {
-                    debug!(target: "harbor_ai", "{extra}");
-                }
-            });
+            tokio::spawn(async move { while let Ok(Some(_)) = reader.next_line().await {} });
             Ok(ready)
         }
         .await;
@@ -470,7 +469,8 @@ impl AiSupervisor {
             }
         }
 
-        // If ai.sqlite exists without ai-session.json (e.g. crash mid-turn), wake
+        // Only recover the current session format after a crash. Never open the
+        // pre-redaction database or its projection, even to display history. Wake
         // harbor-ai once if credentials and binary are available so WAL recovers.
         if state.runtime_paths.ai_db.exists() {
             if let Ok(endpoint) = self.ensure_running(state).await {
@@ -594,36 +594,15 @@ impl AiSupervisor {
     }
 
     pub async fn clear_session(&self, state: &Arc<AppState>) -> Result<AiSessionState, String> {
-        if let Some(endpoint) = self.live_endpoint().await {
-            let _guard = InFlightGuard::enter(self);
-            let resp = self
-                .http_client
-                .post(format!("{}/clear", endpoint.ai_url))
-                .header(INTERNAL_TOKEN_HEADER, &endpoint.token)
-                .send()
-                .await
-                .map_err(|err| format!("清空 AI 对话失败: {err}"))?;
-            if !resp.status().is_success() {
-                let text = resp.text().await.unwrap_or_default();
-                return Err(extract_error_message(&text, "清空 AI 对话失败"));
-            }
-            self.active_turn.store(false, Ordering::Relaxed);
-            let _ = tokio::fs::remove_file(session_cache_path(&state.runtime_paths.ai_db)).await;
-            let session = resp
-                .json::<AiSessionState>()
-                .await
-                .unwrap_or_default();
-            self.broadcast_event(&json!({
-                "type": "session_snapshot",
-                "session": &session
-            }));
-            return Ok(session);
+        // Hold the process slot through shutdown and removal. A concurrent wake
+        // must not recover an old WAL or recreate the projection mid-clear.
+        let mut lock = self.process.lock().await;
+        if let Some(proc) = lock.take() {
+            terminate_companion(self, proc).await;
         }
-
-        // Companion is hibernated: wipe SQLite WAL files and cached projection directly.
         let db = &state.runtime_paths.ai_db;
-        let wal = PathBuf::from(format!("{}-wal", db.display()));
-        let shm = PathBuf::from(format!("{}-shm", db.display()));
+        let wal = db.with_extension("sqlite-wal");
+        let shm = db.with_extension("sqlite-shm");
         let cache = session_cache_path(db);
         for file in [db, &wal, &shm, &cache] {
             match tokio::fs::remove_file(file).await {
@@ -641,8 +620,8 @@ impl AiSupervisor {
     }
 
     pub async fn stop_companion(&self) {
-        let taken = self.process.lock().await.take();
-        if let Some(proc) = taken {
+        let mut lock = self.process.lock().await;
+        if let Some(proc) = lock.take() {
             terminate_companion(self, proc).await;
         }
     }
@@ -694,8 +673,13 @@ fn cleanup_dead_companion(sup: &AiSupervisor, dead: Option<RunningCompanion>) {
 }
 
 async fn terminate_companion(sup: &AiSupervisor, mut proc: RunningCompanion) {
-    proc.idle_task.abort();
+    // The idle watchdog is also a termination caller. Cancelling it here
+    // would interrupt its own cleanup at the first await.
+    if tokio::task::try_id() != Some(proc.idle_task.id()) {
+        proc.idle_task.abort();
+    }
     proc.relay_task.abort();
+    let _ = (&mut proc.relay_task).await;
 
     let _ = sup
         .http_client
@@ -745,7 +729,10 @@ fn spawn_event_relay(
         {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
-                warn!(status = r.status().as_u16(), "harbor-ai SSE relay returned non-200");
+                warn!(
+                    status = r.status().as_u16(),
+                    "harbor-ai SSE relay returned non-200"
+                );
                 return;
             }
             Err(err) => {
@@ -797,8 +784,9 @@ fn spawn_event_relay(
                                 .store(false, Ordering::Relaxed);
                         }
                         Some("session_snapshot") => {
-                            if let Some(running) =
-                                parsed.pointer("/session/running").and_then(JsonValue::as_bool)
+                            if let Some(running) = parsed
+                                .pointer("/session/running")
+                                .and_then(JsonValue::as_bool)
                             {
                                 state
                                     .ai
@@ -837,44 +825,29 @@ fn spawn_idle_watchdog(state: Arc<AppState>, generation: u64) -> JoinHandle<()> 
                 continue;
             }
 
-            let to_stop = {
-                let mut lock = state.ai.supervisor.process.lock().await;
-                let still_matching_and_idle = lock.as_ref().is_some_and(|proc| {
-                    proc.generation == generation
-                        && !state.ai.supervisor.is_active_turn()
-                        && state.ai.supervisor.in_flight_calls.load(Ordering::SeqCst) == 0
-                        && now_epoch_ms().saturating_sub(
-                            state.ai.supervisor.last_activity_ms.load(Ordering::Relaxed),
-                        ) >= timeout_ms
-                });
-                if still_matching_and_idle {
-                    lock.take()
-                } else {
-                    None
-                }
-            };
-
-            if let Some(proc) = to_stop {
+            // Serialize termination with the next wake. The previous
+            // generation must finish clearing its token before a new handshake.
+            let sup = &state.ai.supervisor;
+            let mut slot = sup.process.lock().await;
+            if !slot.as_ref().is_some_and(|p| p.generation == generation) {
+                break;
+            }
+            if sup.is_active_turn()
+                || sup.in_flight_calls.load(Ordering::SeqCst) > 0
+                || now_epoch_ms().saturating_sub(sup.last_activity_ms.load(Ordering::Relaxed))
+                    < timeout_ms
+            {
+                continue;
+            }
+            if let Some(proc) = slot.take() {
                 info!(
-                    generation = generation,
+                    generation,
                     idle_ms = elapsed,
-                    "Hibernating idle harbor-ai companion process (scale to zero)"
+                    "Hibernating idle harbor-ai companion process"
                 );
-                terminate_companion(&state.ai.supervisor, proc).await;
-                break;
+                terminate_companion(sup, proc).await;
             }
-
-            let alive = state
-                .ai
-                .supervisor
-                .process
-                .lock()
-                .await
-                .as_ref()
-                .is_some_and(|proc| proc.generation == generation);
-            if !alive {
-                break;
-            }
+            break;
         }
     })
 }
@@ -886,10 +859,7 @@ fn build_internal_tool_router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-async fn internal_list_tools(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn internal_list_tools(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     if !state.ai.supervisor.verify_token(&headers) {
         return (
             StatusCode::UNAUTHORIZED,
@@ -950,6 +920,7 @@ async fn internal_call_tool(
         }
         Err(err) => {
             let status = match err {
+                ToolExecutionError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
                 ToolExecutionError::ApprovalRequired(_) => StatusCode::FORBIDDEN,
                 ToolExecutionError::UnknownTool(_) => StatusCode::NOT_FOUND,
                 ToolExecutionError::InvalidArguments(_) => StatusCode::BAD_REQUEST,
@@ -966,6 +937,9 @@ async fn internal_call_tool(
         }
     }
 }
+
+#[cfg(test)]
+mod companion_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1051,6 +1025,21 @@ mod tests {
     #[tokio::test]
     async fn hibernated_session_reads_projection_and_clears_without_spawning() {
         let (_root, state) = isolated_stopped_state(Config::default());
+        let legacy = state.runtime_paths.ai_db.with_file_name("ai.sqlite");
+        let old_snapshot = legacy.with_file_name("ai-session.json");
+        tokio::fs::create_dir_all(legacy.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&legacy, b"old private history")
+            .await
+            .unwrap();
+        tokio::fs::write(
+            &old_snapshot,
+            br#"{"session_id":"legacy","messages":[],"running":false}"#,
+        )
+        .await
+        .unwrap();
+        assert_ne!(legacy, state.runtime_paths.ai_db);
         let empty = state.ai.supervisor.get_session(&state).await.unwrap();
         assert_eq!(empty.session_id, "default");
         assert!(empty.messages.is_empty());
@@ -1081,7 +1070,10 @@ mod tests {
         .unwrap();
 
         let loaded = state.ai.supervisor.get_session(&state).await.unwrap();
-        assert!(!loaded.running, "hibernated projection must force running=false");
+        assert!(
+            !loaded.running,
+            "hibernated projection must force running=false"
+        );
         assert_eq!(loaded.messages.len(), 1);
         assert_eq!(loaded.messages[0].content, "检查当前代理状态");
         assert!(!state.ai.supervisor.is_process_running());
@@ -1089,5 +1081,6 @@ mod tests {
         let cleared = state.ai.supervisor.clear_session(&state).await.unwrap();
         assert!(cleared.messages.is_empty());
         assert!(!cache_file.exists());
+        assert!(legacy.exists() && old_snapshot.exists());
     }
 }

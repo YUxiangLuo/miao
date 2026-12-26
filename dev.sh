@@ -103,7 +103,7 @@ build() {
     (( ! refresh && ! skip_frontend )) || die "build ai does not accept --refresh-kernel or --skip-frontend"
     require bun
     bun install --cwd ai-agent --frozen-lockfile
-    bun run --cwd ai-agent build --zst
+    bun ai-agent/build.ts --zst
     return
   fi
   require cargo bun
@@ -121,12 +121,12 @@ build() {
     require zig cargo-zigbuild rustup
     for arch in "${targets[@]}"; do
       triple=$(rust_target "$arch")
-      rustup target list --installed | grep -qx "$triple" || die "install Rust target first: rustup target add $triple"
+      rustup target list --installed | grep -x "$triple" >/dev/null || die "install Rust target first: rustup target add $triple"
     done
   elif [[ "$target" == windows-amd64 ]] && ! is_windows_host; then
     require x86_64-w64-mingw32-gcc rustup
     triple=$(rust_target windows-amd64)
-    rustup target list --installed | grep -qx "$triple" || die "install Rust target first: rustup target add $triple"
+    rustup target list --installed | grep -x "$triple" >/dev/null || die "install Rust target first: rustup target add $triple"
   fi
   for arch in "${targets[@]}"; do
     if ! bun scripts/lib/release-artifacts.mjs resources "$arch"; then refresh=1; fi
@@ -204,21 +204,23 @@ frontend_check() {
   bun run --cwd frontend-rsbuild test
   bun run --cwd frontend-rsbuild build
 }
-ai_check() {
+ai_check() (
   require bun
   bun install --cwd ai-agent --frozen-lockfile
   bun run --cwd ai-agent typecheck
   bun test --cwd ai-agent
   local ai_tmp ai_bin
-  ai_tmp=$(mktemp -d)
+  ai_tmp=$(mktemp -d ./harbor-ai-check.XXXXXXXX)
+  trap 'rm -rf -- "$ai_tmp"' EXIT
   ai_bin="$ai_tmp/harbor-ai"
   if is_windows_host; then ai_bin="$ai_bin.exe"; fi
-  bun run --cwd ai-agent build --outfile "$ai_bin"
-  if [[ -f "$ai_bin" ]]; then
-    "$ai_bin" --version >/dev/null
+  bun ai-agent/build.ts --outfile "$ai_bin" --zst
+  [[ -s "$ai_bin" && -s "$ai_bin.zst" && -s "$ai_bin.zst.sha256" ]] || die "AI build outputs missing"
+  [[ "$("$ai_bin" --version)" == "harbor-ai v$(bun scripts/lib/release-artifacts.mjs version)" ]] || die "AI version mismatch"
+  if [[ "${1:-}" == integration ]]; then
+    HARBOR_AI_TEST_ARCHIVE="$PWD/$ai_bin.zst" ./dev.sh test compiled_companion_roundtrip -- --ignored
   fi
-  rm -rf -- "$ai_tmp"
-}
+)
 scripts_check() {
   if is_windows_host; then
     require bun
@@ -274,7 +276,7 @@ case "$command" in
         else
           require x86_64-w64-mingw32-gcc rustup
           triple=$(rust_target windows-amd64)
-          rustup target list --installed | grep -qx "$triple" || die "install Rust target first: rustup target add $triple"
+          rustup target list --installed | grep -x "$triple" >/dev/null || die "install Rust target first: rustup target add $triple"
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER:-x86_64-w64-mingw32-gcc}" \
             cargo clippy -p harbor-core --locked --no-default-features --target "$triple" --all-targets -- -D warnings
           ensure_frontend_assets "$frontend_mode"
@@ -291,7 +293,7 @@ case "$command" in
       all)
         scripts_check
         frontend_check
-        ai_check
+        ai_check integration
         rust_check built ;;
       *) die "unknown check scope: $scope" ;;
     esac ;;

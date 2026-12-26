@@ -517,7 +517,7 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
               <div class="ai-onboarding-intro">
                 <strong>启用内置 DeepSeek 网络助手</strong>
                 <p>
-                  按需唤醒独立伴生引擎，闲置 5 分钟自动退出归零；内置直连兜底规则，全局代理断网时仍可自动排障救砖。
+                  对话及工具返回的网络状态会发给 DeepSeek。请勿填写密码、订阅地址或密钥，节点链接请在本地导入。
                 </p>
               </div>
 
@@ -536,7 +536,7 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
                 </div>
 
                 <p class="ai-step-desc">
-                  以 0600 私有权限独立存储于本机，不写入 config.yaml，仅连接官方 api.deepseek.com。
+                  密钥独立保存在本机，用于访问 DeepSeek 官方接口。请仅在本机或受保护的管理连接中填写。
                 </p>
 
                 <Show
@@ -576,7 +576,7 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
                         checked={verifyKey()}
                         onChange={(event) => setVerifyKey(event.currentTarget.checked)}
                       />
-                      <span>保存前联网验证 Key 有效性</span>
+                      <span>保存前联网验证密钥和模型权限</span>
                     </label>
                     <div class="ai-step-actions">
                       <Button
@@ -623,6 +623,11 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
                   独立原生编译组件（压缩包约 28 MB），持久化落盘且支持断点恢复与高危操作挂起确认。
                 </p>
 
+                <Show when={ai().aiStatus().plugin.state === 'outdated'}>
+                  <div class="ai-inline-alert warning" role="status">
+                    请更新至 v{ai().aiStatus().plugin.expected_version.replace(/^v/, '')} 以匹配当前会话和工具协议。
+                  </div>
+                </Show>
                 <Show when={!ai().aiStatus().plugin.disk_space_ok}>
                   <div class="ai-inline-alert warning" role="alert">
                     <CircleAlertIcon size={14} />
@@ -731,22 +736,6 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
           }
         >
           {/* Ready Conversation View */}
-          <Show when={ai().aiStatus().plugin.state === 'outdated'}>
-            <div class="ai-outdated-strip" role="status">
-              <span>
-                引擎可更新至 v{ai().aiStatus().plugin.expected_version.replace(/^v/, '')}
-              </span>
-              <Button
-                tone="secondary"
-                size="sm"
-                loading={ai().installingPlugin()}
-                onClick={() => { void ai().installPlugin() }}
-              >
-                更新引擎
-              </Button>
-            </div>
-          </Show>
-
           <div
             ref={(el) => { scrollEl = el }}
             class="ai-messages-scroll"
@@ -763,7 +752,7 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
                   </span>
                   <strong>Harbor 智能网络助手</strong>
                   <p>
-                    可自然语言体检代理状态、批量测速并锁定最快节点、管理设备与端口分流隔离，或直接粘贴节点分享链接导入。
+                    可检查代理状态、批量测速、切换出口和管理分流。对话及工具结果会发给 DeepSeek，请勿粘贴密码或分享链接。
                   </p>
                   <div class="ai-quick-prompts">
                     <For each={QUICK_PROMPTS}>
@@ -836,11 +825,11 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
             <textarea
               ref={(el) => { textareaEl = el }}
               class="ai-composer-input"
-              aria-label="向 AI 助手提问或粘贴分享链接"
+              aria-label="向 AI 助手提问"
               placeholder={
                 ai().pendingApproval()
                   ? '请先在上方批准或取消待确认操作…'
-                  : '输入网络问题、调优指令，或直接粘贴分享链接…'
+                  : '输入网络问题，请勿粘贴密码或链接…'
               }
               rows={2}
               value={ai().draft()}
@@ -858,7 +847,7 @@ export function AiAssistantDrawer(props: AiAssistantDrawerProps): JSX.Element {
                   role="switch"
                   aria-checked={ai().thinkingEnabled() ? 'true' : 'false'}
                   aria-label="深度思考"
-                  title="开启后切换至 deepseek-reasoner 深度推理模型"
+                  title="开启 DeepSeek Flash 思考模式"
                   class={['ai-thinking-toggle', { active: ai().thinkingEnabled() }]}
                   onClick={() => ai().toggleThinking()}
                 >

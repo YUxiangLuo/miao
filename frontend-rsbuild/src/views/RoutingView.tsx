@@ -516,6 +516,13 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
 
   const submitPortDialog = async () => {
     if (savingPort() || authMismatch()) return
+    const previous = accessPortRows().find((row) => row.id === editPortId())
+    if (previous?.has_auth && (previous.username !== portUsername() || previous.password !== portPassword())) {
+      const prompt = portUsername()
+        ? '更换账号或密码后，已有客户端需要重新配置。确认更换？'
+        : '移除认证后，能连接此端口的设备将无需账号密码即可使用代理。确认移除？'
+      if (!window.confirm(prompt)) return
+    }
     setSavingPort(true)
     try {
       const ok = await app().handleSaveAccessPort({
@@ -535,9 +542,9 @@ export function RoutingView(props: { app: AppController; banners?: JSX.Element }
   const copyText = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value)
-      app().showToast(`已复制${label}：${value}`, 'success')
+      app().showToast(`已复制${label}`, 'success')
     } catch {
-      app().showToast(`请手动复制：${value}`, 'info')
+      app().showToast(`复制失败，请在本机查看${label}配置`, 'info')
     }
   }
 

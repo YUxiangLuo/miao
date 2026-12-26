@@ -73,6 +73,10 @@ jobs:
             bun-${{ runner.os }}-
       - name: Run Rust fmt, clippy & tests
         run: ./dev.sh check rust
+      - name: Exercise native AI installation, tool calls, hibernation and clearing
+        run: |
+          ./dev.sh build ai
+          HARBOR_AI_TEST_ARCHIVE="$PWD/ai-agent/dist/harbor-ai.zst" ./dev.sh test compiled_companion_roundtrip -- --ignored
 
   rust-windows-cross:
     name: Rust (Windows Cross-Check)

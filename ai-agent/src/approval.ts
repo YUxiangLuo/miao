@@ -12,6 +12,7 @@ export const DESTRUCTIVE_L3_TOOLS = new Set<string>([
   "stop_service",
   "delete_subscription",
   "delete_node",
+  "save_access_port",
   "delete_access_port",
   "delete_rule",
   "delete_terminal",
@@ -47,12 +48,17 @@ export function describeDestructiveApproval(
     case "delete_subscription":
       return {
         title: "确认删除远程订阅",
-        impact: `将永久移除订阅 ${String(args.url ?? "")} 及其下属节点，引用这些节点的规则将进入阻断保护。`,
+        impact: `将永久移除订阅 ${String(args.subscription_id ?? "")} 及其下属节点，引用这些节点的规则将进入阻断保护。`,
       };
     case "delete_node":
       return {
         title: "确认删除手动节点",
         impact: `将永久删除手动节点「${String(args.tag ?? "")}」，绑定该节点的专属端口或规则将进入阻断保护。`,
+      };
+    case "save_access_port":
+      return {
+        title: "确认保存独立代理端口",
+        impact: `端口 ${String(args.name ?? "")} 将绑定至 ${String(args.outbound ?? "")}。${args.id ? "现有认证将保留。" : "新端口默认无需认证，请先确认网络访问范围。"}`,
       };
     case "delete_access_port":
       return {
@@ -62,7 +68,7 @@ export function describeDestructiveApproval(
     case "delete_rule":
       return {
         title: "确认删除自定义分流规则",
-        impact: `将删除第 ${String(args.index ?? "")} 条自定义分流规则：${String(args.raw ?? "")}。`,
+        impact: `将删除第 ${Number(args.index) + 1} 条自定义分流规则。`,
       };
     case "delete_terminal":
       return {

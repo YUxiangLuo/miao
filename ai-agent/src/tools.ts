@@ -1,4 +1,3 @@
-import { obj, opt, str } from "@earendil-works/pi-schema";
 import {
   defineExtension,
   defineTool,
@@ -7,7 +6,6 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import type { ApprovedTaskTracker } from "./approval.ts";
-import { extractShareLinksFromText } from "./shareLinks.ts";
 
 export interface HarborRemoteToolSpec {
   name: string;
@@ -134,7 +132,6 @@ export function summarizeToolResult(
       const ports = Array.isArray(objData.access_ports) ? objData.access_ports : [];
       return `共 ${ports.length} 个独立端口`;
     }
-    case "parse_and_import_share_links":
     case "import_nodes": {
       const inner = (objData.data ?? objData) as Record<string, unknown>;
       const added = Array.isArray(inner.added) ? inner.added.length : 0;
@@ -157,12 +154,12 @@ const HARBOR_SYSTEM_PROMPT = `你是 Harbor 内置的智能网络与代理运维
 请始终使用简洁、清晰、专业的中文回答，优先用简短要点呈现诊断结论与变更结果。
 
 运维准则：
-1. 先查后改：需要节点名、订阅 URL、规则 index/raw、设备 IP 或独立端口 id 时，先调用只读查询工具获取精确值，切勿猜测。
-2. 一步到位：常规诊断、批量测速（test_delay）、切换节点（switch_node）、调整优选策略/倍率（set_node_select / set_max_multiplier）、切换分流模式（set_route_mode）、导入分享链接（parse_and_import_share_links）、分配局域网设备出口（assign_terminal）和新建/修改独立端口（save_access_port）无需在对话里反复询问确认，直接完成操作并汇报结果。
+1. 先查后改：需要节点名、订阅 subscription_id、规则 index/rule_id、设备 IP 或独立端口 id 时，先调用只读查询工具获取精确值，切勿猜测。
+2. 一步到位：常规诊断、批量测速（test_delay）、切换节点（switch_node）、调整优选策略/倍率（set_node_select / set_max_multiplier）、切换分流模式（set_route_mode）、分配局域网设备出口（assign_terminal）无需在对话里反复询问确认，直接完成操作并汇报结果。
    - 注意：若当前 node_select 为 fastest_* 自动优选模式，想手动固定到某个具体节点时，需先 set_node_select("manual") 再 switch_node(name)。
-3. 分享链接直通导入：当用户粘贴了包含 vless://、vmess://、trojan://、hy2://、hysteria2://、ss://、tuic://、anytls://、socks5:// 或 IP:端口:账号:密码 的文本时，直接调用 parse_and_import_share_links 一步提取并批量导入。
-4. 高危操作受系统卡片保护：stop_service、delete_subscription、delete_node、delete_access_port、delete_rule、delete_terminal、deploy_vps、upgrade_harbor 这 8 个破坏性工具在调用时会自动在界面挂起确认卡片等待用户点击「批准执行」，你只需正常发起该工具调用即可。
-5. 隐私保护：回答中不要完整复述订阅链接中的私密 token 或节点明文密码。
+3. 分享链接和带密码的节点、服务器配置只能由用户在本地面板录入，禁止要求用户粘贴到对话中。
+4. 高危操作受系统卡片保护：stop_service、delete_subscription、delete_node、save_access_port、delete_access_port、delete_rule、delete_terminal、deploy_vps、upgrade_harbor 这 9 个工具在调用时会自动在界面挂起确认卡片等待用户点击「批准执行」，你只需正常发起该工具调用即可。
+5. 不要索取口令、密钥或订阅链接。订阅用 subscription_id 标识，认证信息只能在本地面板设置。
 6. 流量口径：get_traffic 返回的已是剔除国内/局域网直连后的纯代理流量，与总览页口径一致。`;
 
 export function buildHarborToolsExtension(
@@ -217,87 +214,6 @@ export function buildHarborToolsExtension(
       }),
     );
   }
-
-  const shareLinksSpec: HarborRemoteToolSpec = {
-    name: "parse_and_import_share_links",
-    label: "解析并导入分享链接",
-    description:
-      "从用户粘贴的任意混杂文本中自动提取并解析 8 种协议分享链接（vless://、vmess://、trojan://、hy2://、hysteria2://、ss://、tuic://、anytls://、socks5:// 及 host:port:user:pass），在一次事务中批量导入为 Harbor 手动节点。可选传 detour 为整批落地节点统一绑定前置中转节点。",
-    inputSchema: {},
-    isMutating: true,
-    requiresApproval: false,
-  };
-  labelMap.set(shareLinksSpec.name, shareLinksSpec);
-
-  const shareLinkParams = obj({
-    text: str({ description: "包含一条或多条节点分享链接的原始文本" }),
-    detour: opt(str({ description: "可选前置中转节点 tag（链式代理时填写）" })),
-  });
-
-  tools.push(
-    defineTool({
-      name: shareLinksSpec.name,
-      description: shareLinksSpec.description,
-      parameters: shareLinkParams,
-      execute: async (args) => {
-        const parsed = extractShareLinksFromText(args.text, args.detour);
-        if (parsed.nodes.length === 0) {
-          const reason =
-            parsed.failures.length > 0
-              ? `未能解析出有效节点：${parsed.failures.map((f) => f.error).join("；")}`
-              : "未在文本中识别到支持的节点分享链接";
-          return {
-            output: [{ type: "text", text: reason }],
-            isError: true,
-            details: {
-              label: shareLinksSpec.label,
-              summary: reason.slice(0, 100),
-              isMutating: true,
-              requiresApproval: false,
-            },
-          };
-        }
-
-        const importRes = await client.callTool(
-          "import_nodes",
-          { nodes: parsed.nodes },
-          false,
-        );
-        if (!importRes.ok) {
-          const errMsg = importRes.error || "批量导入节点失败";
-          return {
-            output: [{ type: "text", text: errMsg }],
-            isError: true,
-            details: {
-              label: shareLinksSpec.label,
-              summary: errMsg.slice(0, 100),
-              isMutating: true,
-              requiresApproval: false,
-            },
-          };
-        }
-
-        const combined = {
-          imported: importRes.data,
-          parse_failures: parsed.failures,
-        };
-        const summary = summarizeToolResult(
-          shareLinksSpec.name,
-          importRes.data,
-          false,
-        );
-        return {
-          output: [{ type: "text", text: JSON.stringify(combined, null, 2) }],
-          details: {
-            label: shareLinksSpec.label,
-            summary,
-            isMutating: true,
-            requiresApproval: false,
-          },
-        };
-      },
-    }),
-  );
 
   const extension = defineExtension({
     name: "harbor.ops",

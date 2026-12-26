@@ -56,7 +56,8 @@ async function checkRules(mode) {
     { domain_suffix: 'tcp.example', network: 'tcp', outbound: 'smoke-node' },
     { domain_suffix: 'dormant.example', action: 'reject' },
   ])
-  assert.equal(routeRules.length, mode === 'global' ? 6 : 9)
+  assert.equal(routeRules.length, mode === 'global' ? 7 : 10)
+  assert.deepEqual(routeRules.at(-1), { domain: ['api.deepseek.com'], action: 'route', outbound: 'direct' })
   const dnsRules = config.dns.rules
   const customDnsStart = mode === 'global' ? 0 : 1
   assert.deepEqual(dnsRules.slice(customDnsStart, customDnsStart + 3), [
@@ -64,7 +65,8 @@ async function checkRules(mode) {
     { domain_suffix: 'pinned.example', action: 'route', server: 'custom-node-dns:smoke-node' },
     { domain_suffix: 'dormant.example', action: 'reject' },
   ])
-  assert.equal(dnsRules.length, mode === 'global' ? 3 : 4)
+  assert.equal(dnsRules.length, mode === 'global' ? 4 : 5)
+  assert.deepEqual(dnsRules.at(-1), { domain: ['api.deepseek.com'], action: 'route', server: 'local' })
   assert(config.dns.servers.some(server => server.tag === 'custom-node-dns:smoke-node' && server.detour === 'smoke-node'))
   const rules = await request('rules')
   assert(rules.some(rule => rule.target === 'gone-node' && rule.skipped))
@@ -157,9 +159,9 @@ async function shutdownWithDisconnectedVps() {
     let response
     const shutdownDeadline = Date.now() + 3000
     do {
-      response = await fetch('http://127.0.0.1:6161/api/mcp', {
+      response = await fetch('http://127.0.0.1:6161/api/route-mode', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: false }), signal: AbortSignal.timeout(1000),
+        body: JSON.stringify({ route_mode: 'rule' }), signal: AbortSignal.timeout(1000),
       })
       if (response.status === 503) break
       await Bun.sleep(10)
@@ -188,7 +190,7 @@ async function shutdownWithIncompleteBody() {
   try {
     await once(socket, 'connect')
     const receiving = once(socket, 'data', { signal: AbortSignal.timeout(2000) })
-    socket.write('POST /api/mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 17\r\nExpect: 100-continue\r\n\r\n')
+    socket.write('POST /api/route-mode HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 21\r\nExpect: 100-continue\r\n\r\n')
     const [interim] = await receiving
     assert.equal(interim.toString(), 'HTTP/1.1 100 Continue\r\n\r\n', 'server started receiving the body')
     socket.write('{')

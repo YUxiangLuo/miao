@@ -222,8 +222,11 @@ pub(crate) async fn spawn_resolved(
     let state_for_init = app_state.clone();
     let extract_runtime = !options.skip_extract;
 
-    let app = crate::router::build_router(app_state.clone());
-    let bind_addr = panel_bind_addr(requested_port);
+    let access = crate::router::access::PanelAccess::load()?;
+    let app = crate::router::build_router(app_state.clone()).layer(
+        axum::middleware::from_fn_with_state(access.clone(), crate::router::access::enforce),
+    );
+    let bind_addr = access.bind(requested_port);
     let listener = match tokio::net::TcpListener::bind(&bind_addr).await {
         Ok(listener) => listener,
         Err(err) if options.port_fallback && err.kind() == io::ErrorKind::AddrInUse => {
@@ -231,7 +234,7 @@ pub(crate) async fn spawn_resolved(
                 port = requested_port,
                 "Panel port is already in use, falling back to an ephemeral port"
             );
-            tokio::net::TcpListener::bind(panel_bind_addr(0)).await?
+            tokio::net::TcpListener::bind(access.bind(0)).await?
         }
         Err(err) => return Err(err.into()),
     };
@@ -264,13 +267,16 @@ pub(crate) async fn spawn_resolved(
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let state_for_shutdown = app_state.clone();
     let server_task = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = shutdown_rx.await;
-                info!("Shutting down, stopping sing-box...");
-                shutdown_runtime(&state_for_shutdown).await;
-            })
-            .await?;
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = shutdown_rx.await;
+            info!("Shutting down, stopping sing-box...");
+            shutdown_runtime(&state_for_shutdown).await;
+        })
+        .await?;
         Ok(())
     });
 
@@ -441,17 +447,6 @@ fn resolve_boot_preferences(
         requested_max_multiplier,
         migrated_node_select,
         migrated_max_multiplier,
-    }
-}
-
-fn panel_bind_addr(port: u16) -> String {
-    #[cfg(windows)]
-    {
-        format!("127.0.0.1:{port}")
-    }
-    #[cfg(not(windows))]
-    {
-        format!("0.0.0.0:{port}")
     }
 }
 
