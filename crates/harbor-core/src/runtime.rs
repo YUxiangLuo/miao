@@ -237,7 +237,7 @@ pub(crate) async fn spawn_resolved(
     };
     let port = listener.local_addr()?.port();
     let url = format!("http://127.0.0.1:{port}");
-    info!(port = port, url = %url, "Harbor panel started");
+    info!(port = port, bind = %bind_addr, url = %url, "Harbor panel started");
 
     if options.open_browser && config.subs.is_empty() && config.nodes.is_empty() {
         let browser_url = url.clone();

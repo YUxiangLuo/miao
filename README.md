@@ -33,7 +33,7 @@ chmod +x ./harbor-linux-amd64 &&
 sudo ./harbor-linux-amd64
 ```
 
-在本机访问 `http://127.0.0.1:6161` 完成向导。**自 v0.58.0 起，面板默认只允许本机访问。** 远程管理 Linux / OpenWrt 时，升级前请先准备 [SSH 隧道、指定管理设备或配置已认证的 HTTPS 反向代理](docs/platforms.md#访问与持久化)。面板没有独立登录，获准访问的设备能修改配置、查看凭据和批准 AI 操作。
+浏览器访问 `http://<设备IP>:6161`（本机为 `http://127.0.0.1:6161`）完成向导。**Linux / OpenWrt 默认监听 `0.0.0.0` 并自动放行本机及所有已连接网卡的直连私有局域网子网（自动排除公网 WAN 网段）**；如需仅限本机或指定管理设备，可配置 `HARBOR_PANEL_CLIENTS` 或 [HTTPS 反向代理](docs/platforms.md#访问与持久化)。面板没有独立登录，获准访问的局域网设备能修改配置和批准 AI 操作。
 
 ### Windows 桌面版
 

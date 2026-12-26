@@ -5,20 +5,21 @@ Harbor 随 GitHub Release 统一发布 Linux / OpenWrt 单文件二进制与 Win
 | 项目 | Linux / OpenWrt | Windows 桌面版 |
 | --- | --- | --- |
 | 分发产物 | `harbor-linux-{amd64,arm64}`（静态 musl） | `harbor-windows-amd64-setup.exe`（NSIS 安装包） |
-| 默认监听 | `127.0.0.1:6161`（可指定管理设备） | `127.0.0.1:6161`（端口冲突自动回退） |
+| 默认监听 | `0.0.0.0:6161`（默认允许本机及直连私有局域网） | `127.0.0.1:6161`（端口冲突自动回退） |
 | 权限与单实例 | root / `sudo`；TUN 与端口互斥 | 启动经 UAC 提权；命名互斥量防多开并唤出已有窗口 |
 | 开机自启 | systemd 服务（OpenWrt 按系统方式配置） | 托盘勾选「开机自启」（最高权限登录计划任务，免 UAC） |
 | 更新与 VPS 部署 | 支持应用内自升级与 SSH 部署 VPS | 支持检查更新并在浏览器打开 Release 下载页；不含 VPS 部署 |
 
 ## 访问与持久化
 
-**升级前先确认管理通道。** v0.58.0 起各平台默认仅监听 IPv4 回环地址。之前通过局域网 IP 访问的用户，升级后需改用下列方式之一。控制面没有独立登录，任何获准访问的程序均有管理权限，包括读取本地配置和确认 AI 操作。独立代理端口的认证只保护对应代理入口。
+控制面没有独立登录，任何获准访问的设备均有管理权限，包括修改配置、调用内置 AI 助手与确认高危操作；独立代理端口的认证只保护对应代理入口。
 
-- **推荐用 SSH 隧道。** 在管理机上执行 `ssh -N -L 127.0.0.1:16161:127.0.0.1:6161 user@gateway`，然后打开 `http://127.0.0.1:16161`。将主机、用户和远端端口换成实际值。
-- **局域网直连。** 在 Linux / OpenWrt 为 Harbor 进程设置 `HARBOR_PANEL_CLIENTS=192.168.1.10,192.168.1.11`，重启后用设备的 IPv4 地址访问。列表填写管理机的源 IPv4 地址，逗号分隔，不支持网段或通配符。配置后监听 `0.0.0.0`，仅接受回环与列出的对端。直连 HTTP 为明文，限受控管理网络，需配合防火墙与固定地址。systemd 可在服务覆盖文件的 `[Service]` 节写入 `Environment="HARBOR_PANEL_CLIENTS=192.168.1.10"`，OpenWrt 可在 procd 实例中使用 `procd_set_param env HARBOR_PANEL_CLIENTS=192.168.1.10`。
-- **受信反向代理。** Linux / OpenWrt 可设置 `HARBOR_PANEL_ORIGIN=https://panel.example.com`，有非默认端口时写明端口，末尾不加斜杠。代理需验证用户身份，保留原始 `Host` 与 `Origin`，支持 SSE 与 WebSocket。推荐代理和 Harbor 同机，仅监听回环。跨机时只允许代理的源 IP，禁止客户端绕过代理直连后端。
+- **Linux / OpenWrt 默认直连局域网放行**：默认监听 `0.0.0.0:6161`，动态枚举本机当前已连接的非点对点网卡（运行期间接入新局域网网卡可自动生效，无需重启），自动放行回环地址以及所属私有局域网子网（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`169.254.0.0/16` 内的直连网段），自动排除公网 WAN 网段、`100.64.0.0/10` 运营商级 NAT 与 `sing-tun`。
+- **收紧为仅本机或指定管理机 / 网段**：在 Linux / OpenWrt 设置 `HARBOR_PANEL_CLIENTS=local`（或 `loopback`）可锁定为仅监听 `127.0.0.1`（适合公共 Wi-Fi 或经 SSH 隧道 `ssh -N -L 127.0.0.1:16161:127.0.0.1:6161 user@gateway` 访问）；也可设为逗号分隔的 IPv4 或 CIDR 白名单（如 `HARBOR_PANEL_CLIENTS=192.168.1.10,192.168.10.0/24`，若全为回环地址则仅监听 `127.0.0.1`）。systemd 可在服务覆盖文件的 `[Service]` 节写入 `Environment="HARBOR_PANEL_CLIENTS=local"`，OpenWrt 可在 procd 实例中使用 `procd_set_param env HARBOR_PANEL_CLIENTS=local`。
+- **受信反向代理**：Linux / OpenWrt 可设置 `HARBOR_PANEL_ORIGIN=https://panel.example.com`（非默认端口需写明端口，末尾不加斜杠）。代理需验证用户身份，保留原始 `Host` 与 `Origin`，支持 SSE 与 WebSocket。推荐代理和 Harbor 同机并配合 `HARBOR_PANEL_CLIENTS=local` 仅监听回环；跨机部署时应将 `HARBOR_PANEL_CLIENTS` 设为代理的源 IP，防止局域网客户端绕过代理直连后端。设置 `HARBOR_PANEL_ORIGIN` 本身不会验证身份，代理后的真实用户身份由代理负责审计。
+- **Windows 桌面版**：始终固定仅监听 `127.0.0.1` 回环地址，不读取上述环境变量。
 
-来源检查覆盖面板、HTTP API、事件流与 WebSocket。服务按 TCP 对端校验，忽略转发地址头。默认接受 `localhost` 或 IPv4 字面量作为主机名，浏览器应同源访问。设置 `HARBOR_PANEL_ORIGIN` 本身不会开放监听或验证身份。访问审计只记录对端 IP、匹配的路由模板、操作方法和状态码，不记录请求正文和查询参数。代理后的真实用户身份由代理审计。Windows 桌面版始终使用回环地址，不读取以上环境变量。
+来源与浏览器同源检查覆盖面板、HTTP API、SSE 事件流与 WebSocket。服务严格按 TCP 对端 IP 校验，忽略 `X-Forwarded-For` 等转发头；默认仅接受 `localhost` 或 IPv4 字面量作为 `Host`，拒绝跨站 `Origin` 与 `Sec-Fetch-Site: cross-site/same-site`，并附加 `X-Frame-Options: DENY`。访问审计只记录对端 IP、匹配的路由模板、操作方法和状态码，不记录请求正文和查询参数。
 
 AI 伴生进程与内部工具回调只监听 `127.0.0.1` 随机端口，用每次启动生成的独立令牌校验。配置、凭据、会话和日志位置见 [Profile 文件位置](profiles.md#文件位置)。
 

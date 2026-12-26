@@ -28,5 +28,5 @@ bun run build
 
 ## 样式与 PWA
 
-- 主题变量位于 [theme.css](src/styles/theme.css)（浅色暖纸 / 深色碳黑，键名 `harbor-theme`），侧边栏与抽屉框架在 [shell.css](src/styles/shell.css)，通用组件在 [components.css](src/styles/components.css)，各业务视图在 [views.css](src/styles/views.css)，JS 布局常量在 [tokens.ts](src/tokens.ts)。若调整默认主题或首屏底色，同步更新 [index.html](index.html) 防闪烁脚本。
+- 主题与动效令牌位于 [theme.css](src/styles/theme.css)（统一工业浅色主题 `#F2F4F7`；动效偏好键名 `harbor-motion`，由 [designTokens.test.ts](src/styles/designTokens.test.ts) 锁定对比度与排版契约），侧边栏与抽屉框架在 [shell.css](src/styles/shell.css)，通用组件在 [components.css](src/styles/components.css)，各业务视图在 [views.css](src/styles/views.css)，JS 布局常量在 [tokens.ts](src/tokens.ts)。若调整首屏底色或动效初始化逻辑，同步更新 [index.html](index.html) 内联防闪烁脚本。
 - PWA 资源位于本目录 `public/`；新增静态资源须同步在 [static_assets.rs](../crates/harbor-core/src/handlers/static_assets.rs) 嵌入并在 [router.rs](../crates/harbor-core/src/router.rs) 注册。Service Worker 仅对导航请求做 network-first 兜底，**绝不缓存 `/api`**。
