@@ -36,7 +36,7 @@ jobs:
       sing_geoip_ref: ${{ steps.meta.outputs.sing_geoip_ref }}
       direct_rules_ref: ${{ steps.meta.outputs.direct_rules_ref }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
       - uses: oven-sh/setup-bun@v2
@@ -57,7 +57,7 @@ jobs:
     needs: preflight
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.commit }}
       - uses: oven-sh/setup-bun@v2
@@ -69,11 +69,11 @@ jobs:
     needs: preflight
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.commit }}
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('frontend-rsbuild/bun.lock') }}
@@ -81,7 +81,7 @@ jobs:
             bun-${{ runner.os }}-
       - name: Check and build frontend
         run: ./dev.sh check frontend
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: public-panel
           path: public
@@ -93,10 +93,10 @@ jobs:
     needs: [preflight, build-frontend]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.commit }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: public-panel
           path: public
@@ -113,10 +113,10 @@ jobs:
     needs: [preflight, build-frontend]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.commit }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: public-panel
           path: public
@@ -127,7 +127,7 @@ jobs:
         with:
           key: linux-musl-release
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ needs.preflight.outputs.go_version }}
           cache: false
@@ -147,7 +147,7 @@ jobs:
           version_out=$(./dist/linux/harbor-linux-amd64 --version)
           echo "Smoke test: $version_out"
           [[ "$version_out" == *"harbor ${{ needs.preflight.outputs.tag }}"* ]]
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: dist/linux
@@ -159,10 +159,10 @@ jobs:
     needs: [preflight, build-frontend]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.commit }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: public-panel
           path: public
@@ -173,7 +173,7 @@ jobs:
         with:
           key: windows-desktop-release
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ needs.preflight.outputs.go_version }}
           cache: false
@@ -210,7 +210,7 @@ jobs:
           HARBOR_AI_TEST_ARCHIVE=$(cygpath -am dist/windows/harbor-ai-windows-amd64.exe.zst)
           export HARBOR_AI_TEST_ARCHIVE
           cargo test -p harbor-core --locked --lib compiled_companion_roundtrip -- --ignored
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-windows
           path: dist/windows
@@ -222,7 +222,7 @@ jobs:
     needs: preflight
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.commit }}
       - uses: oven-sh/setup-bun@v2
@@ -259,7 +259,7 @@ jobs:
           bun scripts/lib/release-artifacts.mjs stage-ai dist/ai-linux-amd64 harbor-ai-linux-amd64-musl.zst dist/ai-bin/harbor-ai-linux-amd64-musl.zst
       - name: Verify both AI archives against the installer and a local model
         run: bash scripts/tests/ai-release.sh dist/ai-linux-amd64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-ai-linux-amd64
           path: dist/ai-linux-amd64
@@ -271,7 +271,7 @@ jobs:
     needs: preflight
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.commit }}
       - uses: oven-sh/setup-bun@v2
@@ -308,7 +308,7 @@ jobs:
           bun scripts/lib/release-artifacts.mjs stage-ai dist/ai-linux-arm64 harbor-ai-linux-arm64-musl.zst dist/ai-bin/harbor-ai-linux-arm64-musl.zst
       - name: Verify both AI archives against the installer and a local model
         run: bash scripts/tests/ai-release.sh dist/ai-linux-arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-ai-linux-arm64
           path: dist/ai-linux-arm64
@@ -322,24 +322,24 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.commit }}
           fetch-depth: 1
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-linux
           path: dist/${{ needs.preflight.outputs.tag }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-windows
           path: dist/${{ needs.preflight.outputs.tag }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-ai-linux-amd64
           path: dist/${{ needs.preflight.outputs.tag }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-ai-linux-arm64
           path: dist/${{ needs.preflight.outputs.tag }}
@@ -353,7 +353,7 @@ jobs:
             "${{ needs.preflight.outputs.commit }}" \
             "${{ needs.preflight.outputs.tag }}" \
             "${{ needs.preflight.outputs.draft }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-manifest-${{ needs.preflight.outputs.tag }}
           path: dist/${{ needs.preflight.outputs.tag }}/release-manifest.json
