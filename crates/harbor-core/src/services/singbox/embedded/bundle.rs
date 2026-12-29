@@ -22,6 +22,24 @@ macro_rules! embedded_kernel {
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub(super) const KERNEL: EmbeddedKernel = embedded_kernel!("sing-box-windows-amd64.exe");
 
+#[cfg(windows)]
+pub(super) const WINTUN_FILES: [(&str, &[u8]); 2] = [
+    (
+        "wintun.dll",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../embedded/wintun.dll"
+        )),
+    ),
+    (
+        "wintun-license.txt",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../embedded/wintun-license.txt"
+        )),
+    ),
+];
+
 #[cfg(all(windows, target_arch = "aarch64"))]
 compile_error!("Windows arm64 is not supported yet");
 

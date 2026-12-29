@@ -1,10 +1,21 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { customizationHash, readSource } from '../sing-box/source.mjs'
 
 // Level 19 saves about 10% over 10; the decoder's window grows from 4 to 8 MiB.
 const compressionLevel = 19
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+
+export const wintunFiles = ['wintun.dll', 'wintun-license.txt']
+
+export function wintunHashes(directory) {
+  return Object.fromEntries(wintunFiles.map(name => {
+    const bytes = readFileSync(join(directory, name))
+    if (!bytes.length) throw new Error(`Empty Wintun resource: ${name}`)
+    return [name, sha256(bytes)]
+  }))
+}
 
 export function packKernel(bytes, build) {
   if (bytes.length === 0) throw new Error('Cannot package an empty kernel')
@@ -38,6 +49,7 @@ if (import.meta.main) {
     name: 'harbor-kernel',
     target,
     ...source,
+    ...(target === 'windows-amd64' && { wintun: wintunHashes(dirname(path)) }),
     command: './cmd/harbor-kernel',
     cgo_enabled: false,
     trimpath: true,

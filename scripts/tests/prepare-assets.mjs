@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { packKernel, writePackedKernel } from '../lib/pack-kernel.mjs'
+import { packKernel, wintunFiles, writePackedKernel } from '../lib/pack-kernel.mjs'
 
 const directory = fileURLToPath(new URL('../../embedded/', import.meta.url))
 const [, , createdList] = process.argv
@@ -27,7 +27,7 @@ for (const name of ['sing-box-amd64', 'sing-box-arm64', 'sing-box-windows-amd64.
   ))
 }
 
-for (const name of ['geoip-cn.srs', 'geosite-geolocation-cn.srs']) {
+for (const name of ['geoip-cn.srs', 'geosite-geolocation-cn.srs', ...wintunFiles]) {
   const path = `${directory}${name}`
   if (existsSync(path)) continue
   record(path)

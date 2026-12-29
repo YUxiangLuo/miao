@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { customizationHash, readSource } from '../sing-box/source.mjs'
+import { wintunFiles, wintunHashes } from './pack-kernel.mjs'
 
 const linuxTargets = { amd64: ['x86_64-unknown-linux-musl', 62], arm64: ['aarch64-unknown-linux-musl', 183] }
 const kernelArtifacts = { amd64: 'sing-box-amd64', arm64: 'sing-box-arm64', 'windows-amd64': 'sing-box-windows-amd64.exe' }
@@ -44,6 +45,9 @@ function validateKernelMetadata(metadata, target) {
     ensure(JSON.stringify(metadata[key]) === JSON.stringify(value), `Stale kernel ${key}`)
   }
   ensure(metadata.customization_sha256 === customizationHash(), 'Stale kernel customization')
+  if (target === 'windows-amd64') {
+    ensure(wintunFiles.every(name => /^[a-f0-9]{64}$/.test(metadata.wintun?.[name])), 'Missing Wintun checksums')
+  }
 }
 
 export function validateKernel(directory, target) {
@@ -51,6 +55,10 @@ export function validateKernel(directory, target) {
   const base = join(directory, kernelArtifacts[target])
   const metadata = json(`${base}.meta.json`)
   validateKernelMetadata(metadata, target)
+  if (target === 'windows-amd64') {
+    const hashes = wintunHashes(directory)
+    ensure(wintunFiles.every(name => hashes[name] === metadata.wintun[name]), 'Wintun checksum mismatch')
+  }
   const bytes = readFileSync(`${base}.zst`)
   ensure(bytes.length === metadata.compression.bytes && sha256(bytes) === metadata.compression.sha256, 'Kernel package checksum mismatch')
   return metadata

@@ -138,6 +138,10 @@ for target in "${targets[@]}"; do
       target_goos=windows
       target_goarch=amd64
       artifact_name="sing-box-windows-amd64.exe"
+      # The pinned sing-tun loads Wintun from the executable directory.
+      "${go_command[@]}" run -mod=readonly ./cmd/internal/stage_wintun amd64 "$(native_path "$TMP_DIR/wintun")"
+      cp "$TMP_DIR/wintun/wintun.dll" "$artifacts/wintun.dll"
+      cp "$TMP_DIR/wintun/licenses/wintun.txt" "$artifacts/wintun-license.txt"
       ;;
   esac
   echo "==> Building kernel ($target_goos/$target_goarch)..."

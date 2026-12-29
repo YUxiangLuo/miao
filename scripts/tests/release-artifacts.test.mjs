@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { packKernel, writePackedKernel } from '../lib/pack-kernel.mjs'
+import { packKernel, wintunFiles, wintunHashes, writePackedKernel } from '../lib/pack-kernel.mjs'
 import { customizationHash, readSource } from '../sing-box/source.mjs'
 import {
   AI_COMPANION_ASSETS,
@@ -51,8 +51,10 @@ function fixture({ geoip = 'b'.repeat(40), direct = 'c'.repeat(40) } = {}) {
     elf.writeUInt16LE(machine, 18)
     writeFileSync(join(directory, 'harbor-cli'), elf)
   }
+  for (const name of wintunFiles) writeFileSync(join(root, 'embedded', name), `fixture-${name}`)
   writePackedKernel(join(root, 'embedded', 'sing-box-windows-amd64.exe'), packKernel(Buffer.from('isolated-win-kernel-fixture'), {
     name: 'harbor-kernel', target: 'windows-amd64', ...readSource(), customization_sha256: customizationHash(),
+    wintun: wintunHashes(join(root, 'embedded')),
   }))
   const nsisDir = join(root, 'target', 'release', 'bundle', 'nsis')
   mkdirSync(nsisDir, { recursive: true })
@@ -156,6 +158,7 @@ test('verification requires a complete schema v3 manifest, including all kernels
     manifest => { manifest.schema_version = 2 },
     manifest => { delete manifest.files[WINDOWS_INSTALLER_ASSET] },
     manifest => { manifest.kernels['windows-amd64'].revision = 'stale' },
+    manifest => { delete manifest.kernels['windows-amd64'].wintun },
     manifest => { manifest.kernels.arm64.revision = 'stale' },
     manifest => { delete manifest.rules.files['geoip-cn.srs'] },
   ]) {
@@ -177,6 +180,15 @@ test('resource reuse rejects test stubs, changed customization and damaged bundl
   writeFileSync(path, JSON.stringify(original))
   writeFileSync(join(root, 'embedded/sing-box-amd64.zst'), 'damaged')
   expect(() => validateResources(root, 'amd64')).toThrow('checksum mismatch')
+})
+
+test('Windows resource reuse rejects modified Wintun files', () => {
+  for (const name of wintunFiles) {
+    const { root } = fixture()
+    writeFileSync(join(root, 'embedded', name), 'damaged')
+    expect(() => validateResources(root, 'windows-amd64')).toThrow('Wintun checksum mismatch')
+    expect(() => validateResources(root, 'amd64')).not.toThrow()
+  }
 })
 
 test('resource reuse rejects stale rule contents and unpinned source refs', () => {

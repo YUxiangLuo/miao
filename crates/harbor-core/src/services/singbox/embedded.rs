@@ -164,6 +164,16 @@ pub fn extract_sing_box_to(directory: &Path) -> AppResult<PathBuf> {
     info!(?path, "Extracting embedded kernel");
     unpack_kernel(assets.kernel.compressed, assets.kernel.metadata, &path)?;
 
+    // sing-tun validates and loads wintun.dll beside sing-box.exe. Replace
+    // stale files atomically without writing through existing links.
+    #[cfg(all(windows, feature = "embedded-assets"))]
+    for (name, bytes) in bundle::WINTUN_FILES {
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        file.write_all(bytes)?;
+        file.persist(directory.join(name))
+            .map_err(|err| AppError::context(format!("Failed to install {name}"), err.error))?;
+    }
+
     for (name, bytes) in [
         ("chinaip.srs", assets.ip_rules),
         ("chinasite.srs", assets.site_rules),
@@ -293,7 +303,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join("cache.db"), b"keep cache").unwrap();
         fs::write(directory.path().join("adblock_reject.srs"), b"obsolete").unwrap();
+        #[cfg(windows)]
+        fs::write(directory.path().join("wintun.dll"), b"old DLL").unwrap();
         extract_sing_box_to(directory.path()).unwrap();
+        #[cfg(windows)]
+        for (name, expected) in bundle::WINTUN_FILES {
+            assert_eq!(fs::read(directory.path().join(name)).unwrap(), expected);
+        }
         let metadata: KernelMetadata = serde_json::from_str(KERNEL.metadata).unwrap();
         let bytes = fs::read(directory.path().join(sing_box_file_name())).unwrap();
         assert_eq!(bytes.len() as u64, metadata.binary.bytes);

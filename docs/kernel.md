@@ -42,6 +42,7 @@
 | `sing-box-<target>` / `sing-box-windows-amd64.exe` | 原始内核（供本地校验） |
 | 同名 `.zst` | 嵌入 Rust 二进制的 Zstd level 19 压缩数据 |
 | 同名 `.meta.json` | 源码、工具链、能力、补丁哈希、压缩前后体积与 SHA-256 |
+| `wintun.dll` / `wintun-license.txt` | Windows x64 构建使用上游 `stage_wintun` 从锁定的 `sing-tun` 模块取出 DLL 和许可证。两者的 SHA-256 记录在 Windows 内核清单中，Harbor 将它们嵌入程序并在启动时释放到 `sing-box.exe` 同目录 |
 | `sing-box-host` | Linux 构建规则时保留的未裁剪宿主程序，用于编译规则和运行 `netns` 测试服务端。与客户端来自同一上游提交，不嵌入成品。`--kernel-only` 会跳过更新该文件 |
 
 资源更新后须[重编 Harbor](development.md#本地构建与生产部署)。运行启动时以纯 Rust 流式解压到临时文件并校验完整帧、体积与 SHA-256 后原子替换（8 MiB 解码窗口）；失败保留旧内核。

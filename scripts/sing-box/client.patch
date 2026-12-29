@@ -25,7 +25,7 @@ index 42182c2..1747436 100644
  	hysteria2.RegisterOutbound(registry)
  }
 diff --git a/include/registry.go b/include/registry.go
-index 6738e41..ad26973 100644
+index 28130a5..ad26973 100644
 --- a/include/registry.go
 +++ b/include/registry.go
 @@ -13,36 +13,19 @@ import (
@@ -96,7 +96,7 @@ index 6738e41..ad26973 100644
  	return registry
  }
  
-@@ -83,95 +44,40 @@ func OutboundRegistry() *outbound.Registry {
+@@ -83,97 +44,40 @@ func OutboundRegistry() *outbound.Registry {
  	registry := outbound.NewRegistry()
  
  	direct.RegisterOutbound(registry)
@@ -137,6 +137,7 @@ index 6738e41..ad26973 100644
 -	registerOpenVPNEndpoints(registry)
 -	masque.RegisterEndpoint(registry)
 -	registerTailscaleEndpoint(registry)
+-	registerNetBirdEndpoint(registry)
 -
 -	return registry
 +	return endpoint.NewRegistry()
@@ -158,6 +159,7 @@ index 6738e41..ad26973 100644
 -	registerQUICTransports(registry)
 -	registerDHCPTransport(registry)
 -	registerTailscaleTransport(registry)
+-	registerNetBirdTransport(registry)
 -	registerIKEv2DNSTransport(registry)
 -	registerSSTPDNSTransport(registry)
 -	registerOpenConnectDNSTransport(registry)
@@ -195,7 +197,7 @@ index 6738e41..ad26973 100644
  }
  
  func registerStubForRemovedInbounds(registry *inbound.Registry) {
-@@ -188,12 +94,3 @@ func registerStubForRemovedOutbounds(registry *outbound.Registry) {
+@@ -190,12 +94,3 @@ func registerStubForRemovedOutbounds(registry *outbound.Registry) {
  		return nil, E.New("WireGuard outbound is deprecated in sing-box 1.11.0 and removed in sing-box 1.13.0, use WireGuard endpoint instead")
  	})
  }
