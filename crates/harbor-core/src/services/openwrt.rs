@@ -1,4 +1,11 @@
 use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
+
+use nix::sys::signal::{killpg, Signal};
+use nix::unistd::Pid;
+use tokio::io::AsyncReadExt;
+use tokio::time::timeout;
 use tracing::{info, warn};
 
 use crate::error::{AppError, AppResult};
@@ -9,15 +16,10 @@ enum PkgManager {
 }
 
 impl PkgManager {
-    fn detect() -> Option<Self> {
-        Self::detect_in_dirs(command_search_dirs())
-    }
-
-    fn detect_in_dirs(dirs: impl IntoIterator<Item = PathBuf>) -> Option<Self> {
-        let dirs: Vec<PathBuf> = dirs.into_iter().collect();
-        find_command(&dirs, "apk")
+    fn detect_in_dirs(dirs: &[PathBuf]) -> Option<Self> {
+        find_command(dirs, "apk")
             .map(Self::Apk)
-            .or_else(|| find_command(&dirs, "opkg").map(Self::Opkg))
+            .or_else(|| find_command(dirs, "opkg").map(Self::Opkg))
     }
 
     fn name(&self) -> &str {
@@ -33,89 +35,100 @@ impl PkgManager {
         }
     }
 
-    async fn is_installed(&self, pkg: &str) -> AppResult<bool> {
-        match self {
-            Self::Apk(_) => {
-                // apk info -e <pkg> 返回 0 表示已安装
-                let status = tokio::process::Command::new(self.command_path())
-                    .args(["info", "-e", pkg])
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .await
-                    .map_err(|e| {
-                        AppError::context(format!("Failed to check package '{}' via apk", pkg), e)
-                    })?;
-                Ok(status.success())
+    async fn run(
+        &self,
+        args: &[&str],
+        limit: Duration,
+        query: bool,
+    ) -> AppResult<(ExitStatus, Vec<u8>)> {
+        let label = format!("{} {}", self.name(), args.join(" "));
+        let mut command = tokio::process::Command::new(self.command_path());
+        command
+            .args(args)
+            .stdin(Stdio::null())
+            .process_group(0)
+            .kill_on_drop(true);
+        if query {
+            command.stdout(Stdio::piped()).stderr(Stdio::null());
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|err| AppError::context(format!("无法启动 {label}"), err))?;
+        let mut stdout = Vec::new();
+        let result = timeout(limit, async {
+            if let Some(mut pipe) = child.stdout.take() {
+                pipe.read_to_end(&mut stdout).await?;
             }
-            Self::Opkg(_) => {
-                let output = tokio::process::Command::new(self.command_path())
-                    .args(["status", pkg])
-                    .output()
-                    .await
-                    .map_err(|e| {
-                        AppError::context(format!("Failed to check package '{}' via opkg", pkg), e)
-                    })?;
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                Ok(stdout.contains("Status:") && stdout.contains("installed"))
+            child.wait().await
+        })
+        .await;
+        match result {
+            Ok(status) => Ok((
+                status.map_err(|err| AppError::context(format!("执行 {label} 失败"), err))?,
+                stdout,
+            )),
+            Err(_) => {
+                // Download helpers can outlive the package manager. Keep the leader
+                // unreaped until the group has been signalled to avoid PID reuse.
+                if let Some(id) = child.id() {
+                    let group = Pid::from_raw(id as i32);
+                    let _ = killpg(group, Signal::SIGTERM);
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let _ = killpg(group, Signal::SIGKILL);
+                }
+                if !matches!(
+                    timeout(Duration::from_secs(2), child.wait()).await,
+                    Ok(Ok(_))
+                ) {
+                    warn!(command = %label, "Could not reap timed out package manager");
+                }
+                Err(AppError::message(format!("执行 {label} 超时")))
             }
         }
     }
 
-    async fn update_index(&self) -> AppResult<()> {
-        info!("Running '{} update'...", self.name());
-        let status = match self {
-            Self::Apk(_) => {
-                tokio::process::Command::new(self.command_path())
-                    .arg("update")
-                    .status()
-                    .await
-            }
+    async fn is_installed(&self, pkg: &str, limit: Duration) -> AppResult<bool> {
+        let args: &[&str] = match self {
+            Self::Apk(_) => &["info", "-e", pkg],
+            Self::Opkg(_) => &["status", pkg],
+        };
+        let (status, output) = self
+            .run(args, limit.min(Duration::from_secs(5)), true)
+            .await?;
+        match self {
+            Self::Apk(_) => Ok(status.success()),
             Self::Opkg(_) => {
-                tokio::process::Command::new(self.command_path())
-                    .arg("update")
-                    .status()
-                    .await
+                let stdout = String::from_utf8_lossy(&output);
+                Ok(stdout.lines().any(|line| {
+                    line.starts_with("Status:")
+                        && line.split_whitespace().last() == Some("installed")
+                }))
             }
         }
-        .map_err(|e| AppError::context(format!("Failed to run '{} update'", self.name()), e))?;
+    }
 
+    async fn update_index(&self, limit: Duration) -> AppResult<()> {
+        info!("Running '{} update'...", self.name());
+        let (status, _) = self.run(&["update"], limit, false).await?;
         if !status.success() {
             warn!(
-                "'{} update' finished with error, but proceeding with installation attempt...",
+                "'{} update' failed, trying installation with the cached index",
                 self.name()
             );
         }
         Ok(())
     }
 
-    async fn install(&self, pkg: &str) -> AppResult<()> {
+    async fn install(&self, pkg: &str, limit: Duration) -> AppResult<()> {
         info!("Installing {} via {}...", pkg, self.name());
-        let status = match self {
-            Self::Apk(_) => {
-                tokio::process::Command::new(self.command_path())
-                    .args(["add", pkg])
-                    .status()
-                    .await
-            }
-            Self::Opkg(_) => {
-                tokio::process::Command::new(self.command_path())
-                    .args(["install", pkg])
-                    .status()
-                    .await
-            }
-        }
-        .map_err(|e| {
-            AppError::context(
-                format!("Failed to run '{} install {}'", self.name(), pkg),
-                e,
-            )
-        })?;
-
+        let action = match self {
+            Self::Apk(_) => "add",
+            Self::Opkg(_) => "install",
+        };
+        let (status, _) = self.run(&[action, pkg], limit, false).await?;
         if !status.success() {
             return Err(AppError::message(format!(
-                "Failed to install {} via {}. Please install it manually.",
-                pkg,
+                "{} {action} {pkg} 执行失败（{status}）",
                 self.name()
             )));
         }
@@ -179,45 +192,43 @@ async fn ensure_tun_device_available() -> AppResult<()> {
 }
 
 pub async fn check_and_install_openwrt_dependencies() -> AppResult<()> {
-    if !PathBuf::from("/etc/openwrt_release").exists() {
+    let Some(packages) = OpenWrtPackages::detect() else {
         return Ok(());
+    };
+    packages.ensure(&["kmod-tun", "kmod-nft-queue"]).await?;
+    ensure_tun_device_available().await
+}
+
+pub(super) struct OpenWrtPackages {
+    pub(super) search_dirs: Vec<PathBuf>,
+    pub(super) command_timeout: Duration,
+}
+
+impl OpenWrtPackages {
+    pub(super) fn detect() -> Option<Self> {
+        Path::new("/etc/openwrt_release").exists().then(|| Self {
+            search_dirs: command_search_dirs(),
+            command_timeout: Duration::from_secs(60),
+        })
     }
 
-    info!("OpenWrt system detected. Checking dependencies...");
-
-    let pm = PkgManager::detect().ok_or_else(|| {
-        AppError::message("OpenWrt detected but neither apk nor opkg found".to_string())
-    })?;
-    info!("Using package manager: {}", pm.name());
-
-    let required = ["kmod-tun", "kmod-nft-queue"];
-    let mut missing = Vec::new();
-    for pkg in &required {
-        if !pm.is_installed(pkg).await? {
-            missing.push(*pkg);
+    pub(super) async fn ensure(&self, required: &[&str]) -> AppResult<()> {
+        let pm = PkgManager::detect_in_dirs(&self.search_dirs)
+            .ok_or_else(|| AppError::message("OpenWrt 未找到 apk 或 opkg"))?;
+        let mut missing = Vec::new();
+        for &pkg in required {
+            if !pm.is_installed(pkg, self.command_timeout).await? {
+                missing.push(pkg);
+            }
         }
+        if !missing.is_empty() {
+            pm.update_index(self.command_timeout).await?;
+            for pkg in missing {
+                pm.install(pkg, self.command_timeout).await?;
+            }
+        }
+        Ok(())
     }
-
-    if missing.is_empty() {
-        info!(
-            "Required dependencies ({}) are already installed.",
-            required.join(", ")
-        );
-        ensure_tun_device_available().await?;
-        return Ok(());
-    }
-
-    info!("Missing dependencies: {:?}. Installing...", missing);
-
-    pm.update_index().await?;
-
-    for pkg in missing {
-        pm.install(pkg).await?;
-    }
-
-    info!("Dependencies installed successfully.");
-    ensure_tun_device_available().await?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -243,7 +254,7 @@ mod tests {
         let dir = temp_command_dir("apk-bin");
         touch(&dir.join("apk"));
 
-        let pm = PkgManager::detect_in_dirs([dir.clone()]).unwrap();
+        let pm = PkgManager::detect_in_dirs(std::slice::from_ref(&dir)).unwrap();
 
         assert!(matches!(pm, PkgManager::Apk(_)));
         assert_eq!(pm.command_path(), dir.join("apk").as_path());
@@ -256,7 +267,7 @@ mod tests {
         touch(&dir.join("apk"));
         touch(&dir.join("opkg"));
 
-        let pm = PkgManager::detect_in_dirs([dir.clone()]).unwrap();
+        let pm = PkgManager::detect_in_dirs(std::slice::from_ref(&dir)).unwrap();
 
         assert!(matches!(pm, PkgManager::Apk(_)));
         let _ = std::fs::remove_dir_all(dir);
@@ -267,7 +278,7 @@ mod tests {
         let dir = temp_command_dir("opkg");
         touch(&dir.join("opkg"));
 
-        let pm = PkgManager::detect_in_dirs([dir.clone()]).unwrap();
+        let pm = PkgManager::detect_in_dirs(std::slice::from_ref(&dir)).unwrap();
 
         assert!(matches!(pm, PkgManager::Opkg(_)));
         assert_eq!(pm.command_path(), dir.join("opkg").as_path());

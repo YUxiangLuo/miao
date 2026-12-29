@@ -11,6 +11,8 @@ use tracing::{info, warn};
 
 use crate::error::{AppError, AppResult};
 use crate::models::{AiPluginInstallStage, AiPluginState, AiPluginStatus};
+#[cfg(target_os = "linux")]
+use crate::services::openwrt::OpenWrtPackages;
 use crate::VERSION;
 
 pub const MIN_FREE_DISK_BYTES: u64 = 200 * 1024 * 1024;
@@ -33,10 +35,12 @@ pub struct InstallProgress {
 struct CachedBinaryProbe {
     len: u64,
     modified: Option<SystemTime>,
-    version: Result<String, String>,
+    version: Result<String, ProbeError>,
 }
 
 pub struct AiPluginManager {
+    #[cfg(target_os = "linux")]
+    openwrt: Option<OpenWrtPackages>,
     install_lock: tokio::sync::Mutex<()>,
     progress_tx: watch::Sender<InstallProgress>,
     probe_cache: Mutex<Option<CachedBinaryProbe>>,
@@ -49,6 +53,8 @@ impl Default for AiPluginManager {
     fn default() -> Self {
         let (progress_tx, _) = watch::channel(InstallProgress::default());
         Self {
+            #[cfg(target_os = "linux")]
+            openwrt: OpenWrtPackages::detect(),
             install_lock: tokio::sync::Mutex::new(()),
             progress_tx,
             probe_cache: Mutex::new(None),
@@ -232,7 +238,22 @@ fn parse_harbor_ai_version_stdout(stdout: &str) -> Result<String, String> {
     Ok(token)
 }
 
-async fn probe_binary_version(binary_path: &Path) -> Result<String, String> {
+#[derive(Clone, Debug)]
+enum ProbeError {
+    MissingLibstdcpp,
+    Other(String),
+}
+
+impl ProbeError {
+    fn message(self) -> String {
+        match self {
+            Self::MissingLibstdcpp => "AI 引擎缺少 C++ 运行库 libstdc++.so.6，请安装后重试（OpenWrt：libstdcpp6，Alpine：libstdc++）".to_string(),
+            Self::Other(message) => message,
+        }
+    }
+}
+
+async fn probe_binary_version(binary_path: &Path) -> Result<String, ProbeError> {
     let output = tokio::time::timeout(
         Duration::from_secs(5),
         tokio::process::Command::new(binary_path)
@@ -242,19 +263,27 @@ async fn probe_binary_version(binary_path: &Path) -> Result<String, String> {
             .output(),
     )
     .await
-    .map_err(|_| "执行 harbor-ai --version 超时".to_string())?
-    .map_err(|err| format!("无法执行伴生二进制: {err}"))?;
+    .map_err(|_| ProbeError::Other("执行 harbor-ai --version 超时".to_string()))?
+    .map_err(|err| ProbeError::Other(format!("无法执行伴生二进制: {err}")))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "harbor-ai --version 退出码异常 ({}): {}",
-            output.status,
-            stderr.trim()
-        ));
+        // musl can emit hundreds of relocation errors after the original failure.
+        if stderr.lines().any(|line| {
+            line.starts_with(
+                "Error loading shared library libstdc++.so.6: No such file or directory",
+            )
+        }) {
+            return Err(ProbeError::MissingLibstdcpp);
+        }
+        let detail: String = stderr.trim().chars().take(240).collect();
+        return Err(ProbeError::Other(format!(
+            "harbor-ai --version 退出码异常 ({}): {detail}",
+            output.status
+        )));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_harbor_ai_version_stdout(&stdout)
+    parse_harbor_ai_version_stdout(&stdout).map_err(ProbeError::Other)
 }
 
 fn decompress_zstd_to_file(compressed_path: &Path, staged_path: &Path) -> AppResult<u64> {
@@ -292,6 +321,21 @@ fn decompress_zstd_to_file(compressed_path: &Path, staged_path: &Path) -> AppRes
 }
 
 impl AiPluginManager {
+    async fn probe_staged_version(&self, binary_path: &Path) -> Result<String, String> {
+        let result = probe_binary_version(binary_path).await;
+        // Only an explicit online install may change system packages.
+        #[cfg(target_os = "linux")]
+        if let (Err(ProbeError::MissingLibstdcpp), Some(packages)) = (&result, &self.openwrt) {
+            packages.ensure(&["libstdcpp6"]).await.map_err(|err| {
+                format!("AI 引擎缺少 libstdc++.so.6，{err}。请检查 OpenWrt 软件源并手动安装 libstdcpp6 后重试")
+            })?;
+            return probe_binary_version(binary_path)
+                .await
+                .map_err(ProbeError::message);
+        }
+        result.map_err(ProbeError::message)
+    }
+
     #[cfg(test)]
     pub fn set_test_overrides(&self, release_base: Option<String>, free_disk_bytes: Option<u64>) {
         *self.release_base_override.lock().unwrap() = release_base;
@@ -363,11 +407,14 @@ impl AiPluginManager {
                     Some(res) => res,
                     None => {
                         let res = probe_binary_version(&binary).await;
-                        *self.probe_cache.lock().unwrap() = Some(CachedBinaryProbe {
-                            len,
-                            modified,
-                            version: res.clone(),
-                        });
+                        // Installing the missing library does not change the binary's mtime.
+                        if !matches!(res, Err(ProbeError::MissingLibstdcpp)) {
+                            *self.probe_cache.lock().unwrap() = Some(CachedBinaryProbe {
+                                len,
+                                modified,
+                                version: res.clone(),
+                            });
+                        }
                         res
                     }
                 };
@@ -410,7 +457,7 @@ impl AiPluginManager {
                         downloaded_bytes: 0,
                         total_bytes: None,
                         error_code: Some("verify_failed".to_string()),
-                        error: Some(err),
+                        error: Some(err.message()),
                     },
                 };
             }
@@ -821,7 +868,8 @@ impl AiPluginManager {
             error: None,
         });
 
-        let probed_ver = probe_binary_version(staged_tmp)
+        let probed_ver = self
+            .probe_staged_version(staged_tmp)
             .await
             .map_err(|err| ("verify_failed".to_string(), err))?;
 
@@ -907,12 +955,58 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn rejects_wrong_version_before_replacement_and_on_offline_launch() {
+    async fn missing_cpp_runtime_is_actionable_and_rechecked_after_manual_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = plugin_binary_path(dir.path());
+        let script = format!(
+            r#"#!/bin/sh
+if [ ! -f "$0.runtime" ]; then
+    echo 'Error loading shared library libstdc++.so.6: No such file or directory (needed by harbor-ai)' >&2
+    echo 'Error relocating harbor-ai: __cxa_thread_atexit: symbol not found' >&2
+    exit 127
+fi
+echo 'harbor-ai v{VERSION}'
+"#
+        );
+        std::fs::write(&binary, script).unwrap();
+        crate::services::singbox::set_executable(&binary).unwrap();
+        let mgr = AiPluginManager::default();
+        let status = mgr.status(dir.path()).await;
+        assert_eq!(status.state, AiPluginState::Error);
+        let msg = status.error.unwrap();
+        assert!(msg.contains("libstdc++.so.6") && msg.contains("libstdcpp6"));
+        assert!(!msg.contains("Error relocating"));
+        std::fs::write(binary.with_extension("runtime"), b"").unwrap();
+        assert_eq!(mgr.status(dir.path()).await.state, AiPluginState::Installed);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn unrelated_loader_errors_are_bounded_and_do_not_trigger_package_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = plugin_binary_path(dir.path());
+        let detail =
+            "Error relocating harbor-ai: __cxa_thread_atexit: symbol not found\n".repeat(100);
+        std::fs::write(
+            &binary,
+            format!("#!/bin/sh\necho '{detail}' >&2\nexit 127\n"),
+        )
+        .unwrap();
+        crate::services::singbox::set_executable(&binary).unwrap();
+        let msg = AiPluginManager::default()
+            .probe_staged_version(&binary)
+            .await
+            .unwrap_err();
+        assert!(msg.contains("__cxa_thread_atexit"));
+        assert!(msg.chars().count() < 320);
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn serve_test_archive(binary: &[u8]) -> (String, tokio::task::JoinHandle<()>) {
         use axum::{routing::get, Router};
         use ruzstd::encoding::{compress_to_vec, CompressionLevel};
 
-        let old = b"#!/bin/sh\necho 'harbor-ai v0.0.1'\n";
-        let archive = compress_to_vec(&old[..], CompressionLevel::Uncompressed);
+        let archive = compress_to_vec(binary, CompressionLevel::Uncompressed);
         let asset = detect_plugin_asset_name().unwrap();
         let path = format!("/v{VERSION}/{asset}");
         let checksum = format!("{}  {asset}\n", hex::encode(Sha256::digest(&archive)));
@@ -925,6 +1019,117 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (base, server)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn openwrt_installs_missing_runtime_and_recovers_from_package_errors() {
+        let script = format!(
+            r#"#!/bin/sh
+if [ ! -f "${{0%/*}}/../runtime" ]; then
+    echo 'Error loading shared library libstdc++.so.6: No such file or directory' >&2
+    exit 127
+fi
+echo 'harbor-ai v{VERSION}'
+"#
+        );
+        let (base, server) = serve_test_archive(script.as_bytes()).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (name, query, action) in [
+            ("opkg", "status libstdcpp6", "install libstdcpp6"),
+            ("apk", "info -e libstdcpp6", "add libstdcpp6"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("ai");
+            std::fs::create_dir(&dir).unwrap();
+            let binary = plugin_binary_path(&dir);
+            let original = "#!/bin/sh\necho 'harbor-ai v0.0.1'\n";
+            std::fs::write(&binary, original).unwrap();
+            crate::services::singbox::set_executable(&binary).unwrap();
+            let pm = root.path().join(name);
+            std::fs::write(
+                &pm,
+                r#"#!/bin/sh
+cd "${0%/*}" || exit 1
+echo "$*" >> calls
+case "$1" in
+    status|info) exit 1 ;;
+    update) exit 0 ;;
+    install|add)
+        if [ -f retry ]; then
+            touch runtime
+        elif [ "$1" = install ]; then
+            trap '' TERM
+            sleep 30 &
+            echo "$$ $!" > pids
+            wait
+        else
+            exit 3
+        fi ;;
+    *) exit 4 ;;
+esac
+"#,
+            )
+            .unwrap();
+            crate::services::singbox::set_executable(&pm).unwrap();
+            let mgr = AiPluginManager {
+                openwrt: Some(OpenWrtPackages {
+                    search_dirs: vec![root.path().to_path_buf()],
+                    command_timeout: Duration::from_millis(500),
+                }),
+                ..Default::default()
+            };
+            mgr.set_test_overrides(Some(base.clone()), Some(MIN_FREE_DISK_BYTES * 2));
+            let (code, msg) =
+                tokio::time::timeout(Duration::from_secs(6), mgr.install(&client, &dir))
+                    .await
+                    .unwrap()
+                    .unwrap_err();
+            assert_eq!(code, "verify_failed");
+            assert!(msg.contains(action), "{msg}");
+            if name == "opkg" {
+                assert!(msg.contains("超时"));
+                let pids = std::fs::read_to_string(root.path().join("pids")).unwrap();
+                let (parent, helper) = pids.trim().split_once(' ').unwrap();
+                assert!(!Path::new(&format!("/proc/{parent}")).exists());
+                // The helper may exit a little after its parent, and container
+                // PID 1 may not have reaped it yet.
+                tokio::time::timeout(Duration::from_secs(1), async {
+                    while let Ok(stat) = std::fs::read_to_string(format!("/proc/{helper}/stat")) {
+                        if stat.contains(") Z ") {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("package helper still running");
+            } else {
+                assert!(msg.contains("执行失败"));
+            }
+            assert!(!mgr.progress_tx.borrow().active);
+            assert_eq!(std::fs::read_to_string(&binary).unwrap(), original);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+            assert!(mgr.install_lock.try_lock().is_ok());
+
+            std::fs::write(root.path().join("retry"), b"").unwrap();
+            let status = mgr.install(&client, &dir).await.unwrap();
+            assert_eq!(status.state, AiPluginState::Installed);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+            assert_eq!(
+                std::fs::read_to_string(root.path().join("calls")).unwrap(),
+                format!("{query}\nupdate\n{action}\n").repeat(2)
+            );
+        }
+        server.abort();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn rejects_wrong_version_before_replacement_and_on_offline_launch() {
+        let old = b"#!/bin/sh\necho 'harbor-ai v0.0.1'\n";
+        let (base, server) = serve_test_archive(old).await;
         let dir = tempfile::tempdir().unwrap();
         let binary = plugin_binary_path(dir.path());
         let original = format!("#!/bin/sh\necho 'harbor-ai v{VERSION}'\n");
